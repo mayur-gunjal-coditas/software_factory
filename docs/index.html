@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.github.com; img-src 'self' data:">
 <title>agent-factory board</title>
 <link rel="icon" href="data:,">
 <style>
@@ -14,6 +14,7 @@
             --ok:#4ac26b; --warn:#d4a72c; --bad:#ff7b72; }
   }
   * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); }
   header { padding:16px 20px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
   h1 { font-size:18px; margin:0 16px 0 0; }
@@ -51,7 +52,7 @@
   <label>Repository (owner/name)
     <input id="repo" placeholder="mayur-gunjal-coditas/ECC" autocomplete="off" spellcheck="false">
   </label>
-  <label>Read-only token (optional, kept in this tab only)
+  <label id="token-field">Read-only token (optional, kept in this tab only)
     <input id="token" type="password" placeholder="raises the rate limit" autocomplete="off">
   </label>
   <button id="load" type="button">Load</button>
@@ -62,6 +63,7 @@
   <section class="board" id="board" aria-label="Factory board"></section>
   <section id="agents" aria-label="Results by agent"></section>
 </main>
+<script src="config.js"></script>
 <script src="board.js"></script>
 <script src="app.js"></script>
 </body>

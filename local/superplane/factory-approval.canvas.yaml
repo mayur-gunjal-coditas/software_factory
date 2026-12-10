@@ -1,0 +1,92 @@
+# SuperPlane canvas: a person approves each factory PR before it is merged.
+# local/superplane/import.js fills in __REPO__, __INTEGRATION_ID__ and __INTEGRATION_NAME__.
+# Written against SuperPlane v1.1.1.
+apiVersion: v1
+kind: Canvas
+metadata:
+  name: agent-factory approvals
+  description: When the factory opens a factory/issue-N pull request, wait for a person to approve, then merge it.
+spec:
+  edges:
+    - channel: default
+      sourceId: on-factory-pr
+      targetId: is-factory-branch
+    - channel: default
+      sourceId: is-factory-branch
+      targetId: approve
+    - channel: approved
+      sourceId: approve
+      targetId: merge
+    - channel: rejected
+      sourceId: approve
+      targetId: comment-rejected
+  nodes:
+    - id: on-factory-pr
+      name: Factory PR opened
+      type: TYPE_TRIGGER
+      component: github.onPullRequest
+      integration:
+        id: __INTEGRATION_ID__
+        name: __INTEGRATION_NAME__
+      configuration:
+        repository: __REPO__
+        actions:
+          - opened
+        ignoreDrafts: true
+      position:
+        x: 600
+        'y': 200
+      isCollapsed: false
+    - id: is-factory-branch
+      name: Factory branch?
+      type: TYPE_ACTION
+      component: filter
+      configuration:
+        expression: root().data.pull_request.head.ref startsWith "factory/issue-"
+      position:
+        x: 600
+        'y': 520
+      isCollapsed: false
+    - id: approve
+      name: Approve merge
+      type: TYPE_ACTION
+      component: approval
+      configuration:
+        items:
+          - type: anyone
+      position:
+        x: 600
+        'y': 840
+      isCollapsed: false
+    - id: merge
+      name: Merge PR
+      type: TYPE_ACTION
+      component: github.mergePullRequest
+      integration:
+        id: __INTEGRATION_ID__
+        name: __INTEGRATION_NAME__
+      configuration:
+        repository: __REPO__
+        pullNumber: '{{ root().data.pull_request.number }}'
+        mergeMethod: squash
+        # Merge only the commit that was approved; a later push makes the merge fail.
+        sha: '{{ root().data.pull_request.head.sha }}'
+      position:
+        x: 360
+        'y': 1160
+      isCollapsed: false
+    - id: comment-rejected
+      name: Say it was rejected
+      type: TYPE_ACTION
+      component: github.createIssueComment
+      integration:
+        id: __INTEGRATION_ID__
+        name: __INTEGRATION_NAME__
+      configuration:
+        repository: __REPO__
+        issueNumber: '{{ root().data.pull_request.number }}'
+        body: Rejected in SuperPlane. The pull request stays open for a person to change or close.
+      position:
+        x: 840
+        'y': 1160
+      isCollapsed: false

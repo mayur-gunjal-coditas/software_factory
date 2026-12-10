@@ -7,6 +7,8 @@
   const repoIn = $('repo');
   const tokenIn = $('token');
   const statusEl = $('status');
+  // Set by local/server.js, which holds the token itself; null on GitHub Pages.
+  const PROXY = window.AF_API || null;
   let timer = null;
 
   function el(tag, attrs, ...kids) {
@@ -31,8 +33,8 @@
 
   async function api(path, token) {
     const headers = { Accept: 'application/vnd.github+json' };
-    if (token) headers.Authorization = 'Bearer ' + token;
-    const res = await fetch('https://api.github.com' + path, { headers });
+    if (token && !PROXY) headers.Authorization = 'Bearer ' + token;
+    const res = await fetch((PROXY || 'https://api.github.com') + path, { headers });
     const left = res.headers.get('x-ratelimit-remaining');
     if (res.status === 404) return { data: [], left };
     if (!res.ok) {
@@ -106,11 +108,12 @@
     }
     // Without a token the limit is 60 calls an hour (3 per load), so only auto-refresh with one.
     clearInterval(timer);
-    if (token) timer = setInterval(load, 60000);
+    if (token || PROXY) timer = setInterval(load, 60000);
   }
 
   repoIn.value = new URLSearchParams(location.search).get('repo') || localStorage.getItem('af-repo') || '';
   tokenIn.value = sessionStorage.getItem('af-token') || '';
+  if (PROXY) $('token-field').hidden = true;
   $('load').addEventListener('click', load);
   repoIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') load(); });
   if (REPO_RE.test(repoIn.value)) load();
