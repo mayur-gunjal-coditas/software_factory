@@ -23,12 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      GH_TOKEN: ${{ github.token }}
       ISSUE: ${{ github.event.issue.number }}
     steps:
+      # No credentials are left in .git/config: only claim.sh and finish.sh get the token.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Get the agent-factory kit
         uses: actions/checkout@v4
@@ -36,8 +37,11 @@ jobs:
           repository: mayur-gunjal-coditas/software_factory
           ref: main  # pin to a tag or commit SHA once you depend on it
           path: .factory/kit
+          persist-credentials: false
 
       - name: Claim the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash .factory/kit/scripts/claim.sh "$ISSUE"
 
       # Adjust these two steps to your stack. Install everything here:
@@ -63,4 +67,6 @@ jobs:
 
       - name: Open the PR, or hand the issue to a human
         if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash .factory/kit/scripts/finish.sh "$ISSUE"

@@ -41,7 +41,12 @@ git switch -q -c "$branch"
 git add -A
 git -c user.name="agent-factory" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
   commit -q -m "$title"
-git push -q origin "$branch" ||
+# The token is given to this push only; the checkout keeps no credentials the agent could use.
+auth=()
+if [ -n "${GH_TOKEN:-}" ]; then
+  auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')")
+fi
+git "${auth[@]}" push -q origin "$branch" ||
   to_human "Could not push branch $branch. If it is left over from an earlier run, delete it and label the issue factory:backlog again."
 gh pr create -R "$repo" --head "$branch" --title "$title" --body-file .factory/pr.md
 gh issue edit "$issue" -R "$repo" --remove-label factory:in-progress --add-label factory:verify

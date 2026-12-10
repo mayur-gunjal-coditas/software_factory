@@ -12,9 +12,9 @@ not had a live GitHub Actions run yet.
 
 | Tool | Status |
 |---|---|
+| OpenCode with open-source models | Main focus. Flags checked against OpenCode 1.19.6 source; not yet run live |
 | Claude Code | Ready for the first live run |
 | OpenAI Codex | Beta: written to the documented `openai/codex-action` inputs, not yet run |
-| OpenCode (open-source and other models) | Beta: not yet run. Quality depends on the model's tool calling |
 
 ## How it works
 
@@ -62,6 +62,68 @@ change your pipeline without you knowing.
 **Security:** the agent reads issue text, which anyone who can open an issue
 can write. The skill treats it as untrusted, the agent has no GitHub access,
 and `finish.sh` refuses changes under `.github/`.
+
+## Open-source models
+
+The factory runs open-weight models through [OpenCode](https://opencode.ai),
+using [templates/factory-opencode.yml](templates/factory-opencode.yml). There
+are three ways to host the model.
+
+### 1. Hosted open-weight model (recommended for GitHub Actions)
+
+A provider such as [OpenRouter](https://openrouter.ai) serves the model; the
+standard GitHub runner only runs OpenCode. Nothing to host.
+
+1. Add the repository secret `OPENROUTER_API_KEY`. Set a spending limit on the
+   key: it is the one secret the agent can see.
+2. Add the repository variable `FACTORY_MODEL` (Settings → Secrets and
+   variables → Actions → Variables), in `openrouter/<model id>` form.
+
+Open-weight models on OpenRouter with tool calling, as listed on 2026-12-10
+(price per million input / output tokens). Prices and the list change; check
+before you choose. Coding quality is not measured here: try two or three on
+the same issue and compare the PRs.
+
+| `FACTORY_MODEL` | Price | Note |
+|---|---|---|
+| `openrouter/deepseek/deepseek-v4.1-flash-1017` | $0.04 / $0.25 | Very cheap; a good first try |
+| `openrouter/qwen/qwen4-35b-a3b` | $0.02 / $0.14 | Small and cheapest; may struggle on harder fixes |
+| `openrouter/minimax/minimax-m3.1-flash` | $0.15 / $0.60 | Mid-price |
+| `openrouter/z-ai/glm-5.4` | $1.40 / $4.40 | Large; try when cheaper models fail |
+| `openrouter/moonshotai/kimi-k3.1-pro` | $0.25 / $8.10 | Large; output-heavy runs get expensive |
+
+### 2. Your own GPU server
+
+Run the model with vLLM, Ollama or LM Studio on your own machine, and register
+that machine as a [self-hosted GitHub Actions runner](https://docs.github.com/actions/hosting-your-own-runners).
+Then change `runs-on: ubuntu-latest` to `runs-on: self-hosted`.
+
+OpenCode finds local servers by itself: Ollama at `127.0.0.1:11434`, LM Studio
+at `127.0.0.1:1234/v1`, vLLM at `127.0.0.1:8000/v1`. Set `FACTORY_MODEL` to
+the model as OpenCode lists it (run `opencode` and type `/models`), and remove
+the `OPENROUTER_API_KEY` line. Code never leaves your network.
+
+Standard GitHub runners have no GPU, so running a capable model on them is
+too slow for this.
+
+### 3. On your laptop, without Actions
+
+Copy `plugins/agent-factory/skills/fix-defect` into your repo's
+`.opencode/skills/`, start Ollama (or any provider), then:
+
+```bash
+opencode run --model <provider/model> "Use the fix-defect skill to fix issue #12"
+```
+
+Outside the workflow the skill opens the PR itself with `gh`.
+
+### What to expect
+
+The skill is the same for every model. What changes is how reliably the model
+calls tools, follows a long procedure, and writes a test that fails for the
+right reason. Smaller models are more likely to stop with
+`factory:needs-human`. That is the safe failure: `finish.sh` never opens a
+PR without a code change and a description, and never one touching `.github/`.
 
 ## Use it in your coding tool directly
 

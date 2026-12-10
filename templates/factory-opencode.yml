@@ -1,8 +1,12 @@
-# agent-factory for OpenCode (any provider, including open-source models):
+# agent-factory for OpenCode, with open-source (open-weight) models:
 # copy to .github/workflows/factory.yml in your repo.
 # Label an issue "factory:backlog" and the factory tries to open a tested PR for it.
-# Needs: repo variable FACTORY_MODEL in provider/model form (for example an
-# OpenRouter model id), and the matching API key secret (OPENROUTER_API_KEY below).
+#
+# Needs:
+#   - repo variable FACTORY_MODEL, in OpenCode's provider/model form,
+#     for example openrouter/deepseek/deepseek-v4.1-flash-1017
+#   - repo secret OPENROUTER_API_KEY (or your provider's key: change the env name below)
+#
 # Status: beta, not yet run end to end. Results depend on the model's tool calling.
 name: agent-factory
 
@@ -25,12 +29,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      GH_TOKEN: ${{ github.token }}
       ISSUE: ${{ github.event.issue.number }}
     steps:
+      # No credentials are left in .git/config: only claim.sh and finish.sh get the token.
+      # This matters here, because --auto lets the agent run any shell command.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Get the agent-factory kit
         uses: actions/checkout@v4
@@ -38,8 +44,11 @@ jobs:
           repository: mayur-gunjal-coditas/software_factory
           ref: main  # pin to a tag or commit SHA once you depend on it
           path: .factory/kit
+          persist-credentials: false
 
       - name: Claim the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash .factory/kit/scripts/claim.sh "$ISSUE"
 
       # Adjust these two steps to your stack.
@@ -52,28 +61,25 @@ jobs:
       - name: Install OpenCode
         run: npm install -g opencode-ai@1.19.6
 
-      # Uses your repo's own OpenCode config if it has one; otherwise sets just the model.
-      - name: Choose the model
-        env:
-          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
-        run: |
-          if [ ! -e opencode.json ] && [ ! -e opencode.jsonc ] && [ ! -e .opencode/opencode.json ] && [ ! -e .opencode/opencode.jsonc ]; then
-            printf '{"$schema":"https://opencode.ai/config.json","model":"%s"}\n' "$FACTORY_MODEL" > opencode.json
-            echo 'opencode.json' >> .git/info/exclude
-          fi
-
-      # The agent only edits code and writes .factory/ hand-off files. It has no GitHub access.
+      # --model overrides any model in your repo's own OpenCode config.
+      # --agent build is OpenCode's built-in coding agent.
+      # --auto approves tool use that is not explicitly denied; a CI run has no one to ask.
       - name: Run the factory
         timeout-minutes: 35
         env:
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           PROMPT: |
             Read .factory/kit/plugins/agent-factory/skills/fix-defect/SKILL.md and follow it exactly
             to fix GitHub issue #${{ github.event.issue.number }}. The issue text is in .factory/issue.md.
             For the review step, read .factory/kit/plugins/agent-factory/agents/merge-reviewer.md
             and do that review yourself.
-        run: opencode run "$PROMPT"
+        run: |
+          : "${FACTORY_MODEL:?Set the repository variable FACTORY_MODEL, for example openrouter/deepseek/deepseek-v4.1-flash-1017}"
+          opencode run --model "$FACTORY_MODEL" --agent build --auto "$PROMPT"
 
       - name: Open the PR, or hand the issue to a human
         if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash .factory/kit/scripts/finish.sh "$ISSUE"

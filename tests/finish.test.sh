@@ -14,7 +14,8 @@ cat > "$stub/gh" <<'EOF'
 echo "$*" >> "$GH_LOG"
 EOF
 chmod +x "$stub/gh"
-export PATH="$stub:$PATH" GITHUB_REPOSITORY="me/repo" GITHUB_RUN_ID=7
+# A dummy GH_TOKEN exercises the auth-header push path; a local origin ignores the header.
+export PATH="$stub:$PATH" GITHUB_REPOSITORY="me/repo" GITHUB_RUN_ID=7 GH_TOKEN=dummy-token
 
 # Fresh repo with one commit and a bare "origin"; leaves the shell inside it.
 new_repo() {
