@@ -5,7 +5,7 @@
 #   FACTORY_AGENT   opencode (default) | claude | codex | antigravity
 #   FACTORY_MODEL   the model, in the chosen agent's own format:
 #                     opencode     provider/model, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017 (required)
-#                     claude       e.g. claude-sonnet-5-5 (optional)
+#                     claude       e.g. claude-sonnet-5-5, or the provider's id with FACTORY_ANTHROPIC_BASE_URL (optional)
 #                     codex        an OpenAI model id (optional)
 #                     antigravity  a slug from `agy models` (optional)
 #   FACTORY_RUNNER  runner label, default ubuntu-latest; e.g. self-hosted for your own GPU machine
@@ -15,7 +15,9 @@
 #
 # And the secret for your agent:
 #   opencode     OPENROUTER_API_KEY (or your provider's key: change the env name in the OpenCode step)
-#   claude       ANTHROPIC_API_KEY, plus the Claude GitHub App on the repo
+#   claude       one of: ANTHROPIC_API_KEY; CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`, uses a
+#                Claude subscription); or, for open models, the variable FACTORY_ANTHROPIC_BASE_URL
+#                (e.g. https://openrouter.ai/api) with the secret FACTORY_ANTHROPIC_AUTH_TOKEN
 #   codex        OPENAI_API_KEY
 #   antigravity  GEMINI_API_KEY
 name: agent-factory
@@ -28,7 +30,6 @@ permissions:
   contents: write       # push the factory/issue-<N> branch
   pull-requests: write  # open the PR
   issues: write         # move labels, comment on stop
-  id-token: write       # only used by claude-code-action, to get its GitHub App token
 
 # One run per issue at a time; a second label event waits instead of racing.
 concurrency:
@@ -104,22 +105,35 @@ jobs:
           # --model overrides any model in the repo's own OpenCode config; build is the built-in coding agent.
           opencode run --model "$FACTORY_MODEL" --agent build --auto "$PROMPT"
 
-      # --- Claude Code ---
+      # --- Claude Code (the CLI harness, headless) ---
+      # Loads the kit as a plugin, so the skill and the merge-reviewer subagent are native.
+      # Any tool not listed is refused (dontAsk). Like every agent here, it gets no GitHub token.
       - name: Run the factory (Claude Code)
         if: env.AGENT == 'claude'
         timeout-minutes: 35
-        uses: anthropics/claude-code-action@v1
-        with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          plugin_marketplaces: https://github.com/mayur-gunjal-coditas/software_factory.git
-          plugins: agent-factory@agent-factory
-          prompt: |
-            Use the agent-factory fix-defect skill to fix GitHub issue #${{ github.event.issue.number }}.
-            The issue text is in .factory/issue.md.
-          claude_args: |
-            --max-turns 80
-            ${{ vars.FACTORY_MODEL && format('--model {0}', vars.FACTORY_MODEL) || '' }}
-            --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(npm:*),Bash(npx:*),Bash(node:*)"
+        env:
+          KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          BASE_URL: ${{ vars.FACTORY_ANTHROPIC_BASE_URL }}
+          BASE_TOKEN: ${{ secrets.FACTORY_ANTHROPIC_AUTH_TOKEN }}
+        run: |
+          npm install -g @anthropic-ai/claude-code@2.1.341
+          if [ -n "$BASE_URL" ]; then
+            # Open models through an Anthropic-compatible API, e.g. OpenRouter or DeepSeek.
+            export ANTHROPIC_BASE_URL="$BASE_URL" ANTHROPIC_AUTH_TOKEN="$BASE_TOKEN" ANTHROPIC_API_KEY=""
+          elif [ -n "$KEY" ]; then
+            export ANTHROPIC_API_KEY="$KEY"
+          elif [ -n "$OAUTH" ]; then
+            export CLAUDE_CODE_OAUTH_TOKEN="$OAUTH"
+          else
+            echo "::error::Claude Code needs ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, or FACTORY_ANTHROPIC_BASE_URL with FACTORY_ANTHROPIC_AUTH_TOKEN"; exit 1
+          fi
+          claude -p "Use the fix-defect skill from the agent-factory plugin to fix GitHub issue #$ISSUE. The issue text is in .factory/issue.md. For the review step, use the merge-reviewer subagent." \
+            --plugin-dir .factory/kit/plugins/agent-factory \
+            --permission-mode dontAsk \
+            --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(npm:*),Bash(npx:*),Bash(node:*)" \
+            --max-turns 80 --no-session-persistence \
+            ${FACTORY_MODEL:+--model "$FACTORY_MODEL"}
 
       # --- OpenAI Codex ---
       # The :workspace profile has no network access: install everything in the steps above.

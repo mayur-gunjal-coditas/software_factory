@@ -13,11 +13,39 @@ not had a live GitHub Actions run yet.
 | Agent (`FACTORY_AGENT`) | Status |
 |---|---|
 | `opencode`: open-source models (default) | Main focus. Flags checked against OpenCode 1.19.6 source; not yet run live |
-| `claude`: Claude Code | Written to the documented `claude-code-action` inputs; not yet run live |
+| `claude`: Claude Code | Runs the `claude` CLI headless (v2.1.341). The exact command was run end to end on a test repo: skill, merge-reviewer subagent and hand-off files all worked. Not yet run in Actions |
 | `codex`: OpenAI Codex | Beta: written to the documented `openai/codex-action` inputs; not yet run |
 | `antigravity`: Google Antigravity | Beta: written to the documented `agy -p` headless mode; not yet run. Its installer is not version-pinned |
 
 ## How it works
+
+```mermaid
+flowchart LR
+  subgraph You
+    A["File an issue<br/>label factory:backlog"]
+    G["Review the PR<br/>board or GitHub"]
+    H["Approve and merge<br/>pinned commit, Done"]
+  end
+  subgraph Workflow["Workflow: factory.yml (GitHub token only in Claim and Hand off)"]
+    B["Check config"]
+    C["Claim<br/>claim.sh, in-progress"]
+    F["Hand off<br/>finish.sh: push, open PR"]
+    N["Needs human<br/>comment says why"]
+  end
+  subgraph Agent["Agent: no GitHub token"]
+    D["Read and size up<br/>too big or risky: stop"]
+    E["Fix test-first<br/>test, fix, verify, review"]
+  end
+  A -- label event --> B --> C -- "issue.md (text only)" --> D -- small, clear --> E
+  E -- diff + PR text --> F -- "PR, factory:verify" --> G -- approve --> H
+  F -- "stop, no diff, .github change" --> N
+  G -. reject .-> N
+  classDef human stroke:#d01e12,color:#d01e12
+  class N human
+```
+
+Labels move `factory:backlog` → `factory:in-progress` → `factory:verify`
+(or `factory:needs-human`) → closed.
 
 1. **Intake:** you add the label `factory:backlog` to an issue. Only people
    who can label issues can start a run.
@@ -50,7 +78,7 @@ way, and none of them gets a GitHub token.
    | `FACTORY_AGENT` | `FACTORY_MODEL` | Secret |
    |---|---|---|
    | `opencode` (default) | Required, `provider/model`, e.g. `openrouter/deepseek/deepseek-v4.1-flash-1017` | `OPENROUTER_API_KEY` (or your provider's key) |
-   | `claude` | Optional, e.g. `claude-sonnet-5-5` | `ANTHROPIC_API_KEY`, and the Claude GitHub App (run `/install-github-app` in Claude Code) |
+   | `claude` | Optional, e.g. `claude-sonnet-5-5` | `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` (uses your Claude subscription) |
    | `codex` | Optional, an OpenAI model id | `OPENAI_API_KEY` |
    | `antigravity` | Optional, a slug from `agy models` | `GEMINI_API_KEY` |
 
@@ -75,7 +103,8 @@ and `finish.sh` refuses changes under `.github/`.
 
 The factory runs open-weight models through [OpenCode](https://opencode.ai),
 its default agent (`FACTORY_AGENT` unset or `opencode`). There are three ways
-to host the model.
+to host the model. A fourth option runs open models inside the Claude Code
+harness instead.
 
 ### 1. Hosted open-weight model (recommended for GitHub Actions)
 
@@ -162,6 +191,19 @@ opencode run --model <provider/model> "Use the fix-defect skill to fix issue #12
 ```
 
 Outside the workflow the skill opens the PR itself with `gh`.
+
+### 4. Open models in the Claude Code harness
+
+Claude Code can talk to any Anthropic-compatible API, so you can keep
+Claude Code as the agent and swap the model. Set `FACTORY_AGENT=claude`, then:
+
+| Provider | Variable `FACTORY_ANTHROPIC_BASE_URL` | Secret `FACTORY_ANTHROPIC_AUTH_TOKEN` | `FACTORY_MODEL` |
+|---|---|---|---|
+| [OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration) | `https://openrouter.ai/api` | your OpenRouter key | an OpenRouter model id |
+| [DeepSeek](https://api-docs.deepseek.com/guides/anthropic_api) | `https://api.deepseek.com/anthropic` | your DeepSeek key | e.g. `deepseek-v4-flash` |
+
+Don't add `/v1` to the address: Claude Code adds `/v1/messages` itself.
+Claude Code is tuned for Claude models, so other models may stop more often.
 
 ### What to expect
 
