@@ -11,12 +11,19 @@ refuses and hands to a human.
 3. Open the **Actions** tab and enable workflows. Then disable the fork's own
    **CI** workflow (Actions → CI → ⋯ → Disable workflow). ECC's CI runs a
    large OS matrix that the demo does not need.
-4. Add the repository secret `ANTHROPIC_API_KEY`.
-5. Install the Claude GitHub App on the fork. In Claude Code, run
-   `/install-github-app`.
-6. Copy [templates/factory.yml](../../templates/factory.yml) to
+4. Choose the agent. The demo uses OpenCode with an open-source model:
+   - Secret `OPENROUTER_API_KEY`. Set a spending limit on the key at
+     openrouter.ai.
+   - Variable `FACTORY_MODEL` = `openrouter/deepseek/deepseek-v4.1-flash-1017`
+     (Settings → Secrets and variables → Actions → **Variables**).
+
+   To demo another agent instead, set the variable `FACTORY_AGENT` to
+   `claude`, `codex` or `antigravity` and add that agent's secret; see the
+   table in the [main README](../../README.md#set-up-in-your-repo).
+5. Copy [templates/factory.yml](../../templates/factory.yml) to
    `.github/workflows/factory.yml` on the fork's `main` branch, unchanged:
    ECC is Node.js, which the template already assumes.
+6. Create the label `factory:backlog` (Issues → Labels → New label).
 
 ## Issue 1: a real bug the factory should fix
 

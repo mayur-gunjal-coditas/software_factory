@@ -10,11 +10,12 @@ including open-source ones.
 Hackathon project. Everything below is written and checked locally, but has
 not had a live GitHub Actions run yet.
 
-| Tool | Status |
+| Agent (`FACTORY_AGENT`) | Status |
 |---|---|
-| OpenCode with open-source models | Main focus. Flags checked against OpenCode 1.19.6 source; not yet run live |
-| Claude Code | Ready for the first live run |
-| OpenAI Codex | Beta: written to the documented `openai/codex-action` inputs, not yet run |
+| `opencode`: open-source models (default) | Main focus. Flags checked against OpenCode 1.19.6 source; not yet run live |
+| `claude`: Claude Code | Written to the documented `claude-code-action` inputs; not yet run live |
+| `codex`: OpenAI Codex | Beta: written to the documented `openai/codex-action` inputs; not yet run |
+| `antigravity`: Google Antigravity | Beta: written to the documented `agy -p` headless mode; not yet run. Its installer is not version-pinned |
 
 ## How it works
 
@@ -35,27 +36,34 @@ not had a live GitHub Actions run yet.
    the issue to `factory:needs-human` and comments why.
 5. **Human gate:** a person reviews and merges. The factory never merges.
 
-Because GitHub work happens only in the scripts, all three tools behave the
-same way, and the agent needs no GitHub token.
+Because GitHub work happens only in the scripts, every agent behaves the same
+way, and none of them gets a GitHub token.
 
 ## Set up in your repo
 
-1. Copy one template to `.github/workflows/factory.yml`, and change its
-   setup and install steps to match your stack:
+1. Copy [templates/factory.yml](templates/factory.yml) to
+   `.github/workflows/factory.yml`, and change its setup and install steps to
+   match your stack. It is one workflow for every agent.
+2. Choose the agent with repository variables (Settings → Secrets and
+   variables → Actions → **Variables**), and add its secret:
 
-   | Tool | Template | Needs |
+   | `FACTORY_AGENT` | `FACTORY_MODEL` | Secret |
    |---|---|---|
-   | Claude Code | [templates/factory.yml](templates/factory.yml) | Secret `ANTHROPIC_API_KEY`, and the Claude GitHub App (run `/install-github-app` in Claude Code) |
-   | OpenAI Codex | [templates/factory-codex.yml](templates/factory-codex.yml) | Secret `OPENAI_API_KEY` |
-   | OpenCode | [templates/factory-opencode.yml](templates/factory-opencode.yml) | Variable `FACTORY_MODEL` (for example an OpenRouter model, in `provider/model` form) and the matching key, `OPENROUTER_API_KEY` by default |
+   | `opencode` (default) | Required, `provider/model`, e.g. `openrouter/deepseek/deepseek-v4.1-flash-1017` | `OPENROUTER_API_KEY` (or your provider's key) |
+   | `claude` | Optional, e.g. `claude-sonnet-5-5` | `ANTHROPIC_API_KEY`, and the Claude GitHub App (run `/install-github-app` in Claude Code) |
+   | `codex` | Optional, an OpenAI model id | `OPENAI_API_KEY` |
+   | `antigravity` | Optional, a slug from `agy models` | `GEMINI_API_KEY` |
 
-2. Protect your default branch so only reviewed PRs can be merged.
-3. Make sure your `CLAUDE.md` or `AGENTS.md` lists your test and lint
+   Optional: `FACTORY_RUNNER` sets the runner label (default
+   `ubuntu-latest`), for example `self-hosted` for your own GPU machine.
+3. Protect your default branch so only reviewed PRs can be merged.
+4. Make sure your `CLAUDE.md` or `AGENTS.md` lists your test and lint
    commands. The agent reads them.
 
-Then label an issue `factory:backlog`.
+Then label an issue `factory:backlog`. To switch agents later, change the
+variables; the workflow file stays the same.
 
-The templates fetch this repo's `main` branch for the skill and scripts. Pin
+The template fetches this repo's `main` branch for the skill and scripts. Pin
 `ref:` to a tag or commit SHA once you rely on it, so an update here cannot
 change your pipeline without you knowing.
 
@@ -66,8 +74,8 @@ and `finish.sh` refuses changes under `.github/`.
 ## Open-source models
 
 The factory runs open-weight models through [OpenCode](https://opencode.ai),
-using [templates/factory-opencode.yml](templates/factory-opencode.yml). There
-are three ways to host the model.
+its default agent (`FACTORY_AGENT` unset or `opencode`). There are three ways
+to host the model.
 
 ### 1. Hosted open-weight model (recommended for GitHub Actions)
 
@@ -96,7 +104,8 @@ the same issue and compare the PRs.
 
 Run the model with vLLM, Ollama or LM Studio on your own machine, and register
 that machine as a [self-hosted GitHub Actions runner](https://docs.github.com/actions/hosting-your-own-runners).
-Then change `runs-on: ubuntu-latest` to `runs-on: self-hosted`.
+Then set the repository variable `FACTORY_RUNNER` to `self-hosted` (or your
+runner's label).
 
 OpenCode finds local servers by itself: Ollama at `127.0.0.1:11434`, LM Studio
 at `127.0.0.1:1234/v1`, vLLM at `127.0.0.1:8000/v1`. Set `FACTORY_MODEL` to
@@ -143,6 +152,9 @@ codex plugin add agent-factory@agent-factory
 **OpenCode:** copy `plugins/agent-factory/skills/fix-defect` into your
 repo's `.opencode/skills/`.
 
+**Antigravity:** copy `plugins/agent-factory/skills/fix-defect` into your
+repo's `.agents/skills/`.
+
 Then ask the agent to use the `fix-defect` skill on an issue number. Outside
 the workflow, the skill pushes and opens the PR itself with `gh`.
 
@@ -159,7 +171,7 @@ it should refuse.
 | [plugins/agent-factory/skills/fix-defect](plugins/agent-factory/skills/fix-defect/SKILL.md) | The procedure the agent follows |
 | [plugins/agent-factory/agents/merge-reviewer.md](plugins/agent-factory/agents/merge-reviewer.md) | The reviewer that scores merge confidence |
 | [scripts/claim.sh](scripts/claim.sh), [scripts/finish.sh](scripts/finish.sh) | The workflow's GitHub steps, shared by every template |
-| [templates/](templates) | The GitHub Actions workflows, one per tool |
+| [templates/factory.yml](templates/factory.yml) | The GitHub Actions workflow, for every agent |
 | [.claude-plugin/](.claude-plugin/marketplace.json) | Claude Code plugin marketplace |
 | [.codex-plugin/](.codex-plugin/plugin.json), [.agents/plugins/](.agents/plugins/marketplace.json) | Codex plugin and marketplace |
 | [tests/finish.test.sh](tests/finish.test.sh) | Tests for `finish.sh`, run with `bash tests/finish.test.sh` |

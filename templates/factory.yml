@@ -1,6 +1,20 @@
-# agent-factory for Claude Code: copy to .github/workflows/factory.yml in your repo.
+# agent-factory: copy to .github/workflows/factory.yml in your repo.
 # Label an issue "factory:backlog" and the factory tries to open a tested PR for it.
-# Needs: repo secret ANTHROPIC_API_KEY, and the Claude GitHub App installed on the repo.
+#
+# Configure with repository variables (Settings -> Secrets and variables -> Actions -> Variables):
+#   FACTORY_AGENT   opencode (default) | claude | codex | antigravity
+#   FACTORY_MODEL   the model, in the chosen agent's own format:
+#                     opencode     provider/model, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017 (required)
+#                     claude       e.g. claude-sonnet-5-5 (optional)
+#                     codex        an OpenAI model id (optional)
+#                     antigravity  a slug from `agy models` (optional)
+#   FACTORY_RUNNER  runner label, default ubuntu-latest; e.g. self-hosted for your own GPU machine
+#
+# And the secret for your agent:
+#   opencode     OPENROUTER_API_KEY (or your provider's key: change the env name in the OpenCode step)
+#   claude       ANTHROPIC_API_KEY, plus the Claude GitHub App on the repo
+#   codex        OPENAI_API_KEY
+#   antigravity  GEMINI_API_KEY
 name: agent-factory
 
 on:
@@ -11,7 +25,7 @@ permissions:
   contents: write       # push the factory/issue-<N> branch
   pull-requests: write  # open the PR
   issues: write         # move labels, comment on stop
-  id-token: write       # lets claude-code-action get its GitHub App token
+  id-token: write       # only used by claude-code-action, to get its GitHub App token
 
 # One run per issue at a time; a second label event waits instead of racing.
 concurrency:
@@ -21,12 +35,21 @@ concurrency:
 jobs:
   fix-defect:
     if: github.event.label.name == 'factory:backlog'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FACTORY_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     env:
       ISSUE: ${{ github.event.issue.number }}
+      AGENT: ${{ vars.FACTORY_AGENT || 'opencode' }}
+      FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+      # Used by every agent except Claude, which loads the skill as a plugin.
+      PROMPT: |
+        Read .factory/kit/plugins/agent-factory/skills/fix-defect/SKILL.md and follow it exactly
+        to fix GitHub issue #${{ github.event.issue.number }}. The issue text is in .factory/issue.md.
+        For the review step, read .factory/kit/plugins/agent-factory/agents/merge-reviewer.md
+        and do that review yourself.
     steps:
       # No credentials are left in .git/config: only claim.sh and finish.sh get the token.
+      # Agents run with auto-approval, so this is what keeps a write token out of their reach.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -40,6 +63,16 @@ jobs:
           path: .factory/kit
           persist-credentials: false
 
+      - name: Check the configuration
+        run: |
+          case "$AGENT" in
+            opencode|claude|codex|antigravity) ;;
+            *) echo "::error::FACTORY_AGENT must be opencode, claude, codex or antigravity, not '$AGENT'"; exit 1 ;;
+          esac
+          if [ "$AGENT" = opencode ] && [ -z "$FACTORY_MODEL" ]; then
+            echo "::error::OpenCode needs the variable FACTORY_MODEL, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017"; exit 1
+          fi
+
       - name: Claim the issue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,8 +85,22 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # The agent only edits code and writes .factory/ hand-off files. It has no GitHub access.
-      - name: Run the factory
+      # Each agent only edits code and writes .factory/ hand-off files. None has GitHub access.
+
+      # --- OpenCode: open-source models (default) ---
+      - name: Run the factory (OpenCode)
+        if: env.AGENT == 'opencode'
+        timeout-minutes: 35
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          npm install -g opencode-ai@1.19.6
+          # --model overrides any model in the repo's own OpenCode config; build is the built-in coding agent.
+          opencode run --model "$FACTORY_MODEL" --agent build --auto "$PROMPT"
+
+      # --- Claude Code ---
+      - name: Run the factory (Claude Code)
+        if: env.AGENT == 'claude'
         timeout-minutes: 35
         uses: anthropics/claude-code-action@v1
         with:
@@ -65,7 +112,36 @@ jobs:
             The issue text is in .factory/issue.md.
           claude_args: |
             --max-turns 80
+            ${{ vars.FACTORY_MODEL && format('--model {0}', vars.FACTORY_MODEL) || '' }}
             --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(npm:*),Bash(npx:*),Bash(node:*)"
+
+      # --- OpenAI Codex ---
+      # The :workspace profile has no network access: install everything in the steps above.
+      - name: Run the factory (Codex)
+        if: env.AGENT == 'codex'
+        timeout-minutes: 35
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          permission-profile: ":workspace"
+          model: ${{ vars.FACTORY_MODEL }}
+          prompt: ${{ env.PROMPT }}
+
+      # --- Google Antigravity ---
+      # shortcut: the installer script is not version-pinned; pin it once Google publishes versioned installs.
+      - name: Run the factory (Antigravity)
+        if: env.AGENT == 'antigravity'
+        timeout-minutes: 35
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          curl -fsSL https://antigravity.google/cli/install.sh | bash
+          export PATH="$HOME/.local/bin:$PATH"
+          # GEMINI_API_KEY is only used when modelProvider is set to gemini.
+          mkdir -p ~/.gemini/antigravity-cli
+          echo '{"modelProvider":"gemini"}' > ~/.gemini/antigravity-cli/settings.json
+          model=(); [ -n "$FACTORY_MODEL" ] && model=(--model "$FACTORY_MODEL")
+          agy -p "$PROMPT" "${model[@]}" --dangerously-skip-permissions --print-timeout 30m
 
       - name: Open the PR, or hand the issue to a human
         if: always()
