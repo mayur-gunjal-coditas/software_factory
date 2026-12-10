@@ -33,50 +33,37 @@ on:
   issues:
     types: [labeled]
 
-permissions:
-  contents: write       # push the factory/issue-<N> branch
-  pull-requests: write  # open the PR
-  issues: write         # move labels, comment on stop
+# Four jobs, each on its own fresh machine. The agent runs with auto-approval and could be misled
+# by issue text, and on a hosted runner it can even use sudo, so nothing that runs after it on the
+# same machine can be trusted. It therefore gets a read-only token and hands over plain data only
+# (a patch and text files); the write token exists only in the claim and publish jobs.
+#   claim   (write)      check config, label the issue in-progress
+#   fix     (read-only)  run the agent, package its result
+#   verify  (read-only)  apply the patch to a clean checkout and run the tests
+#   publish (write)      apply the patch to a clean checkout, open the PR or hand to a human
+permissions: {}
 
 # One run per issue at a time; a second label event waits instead of racing.
 concurrency:
   group: agent-factory-issue-${{ github.event.issue.number }}
   cancel-in-progress: false
 
+env:
+  ISSUE: ${{ github.event.issue.number }}
+  AGENT: ${{ vars.FACTORY_AGENT || 'opencode' }}
+  MODEL_PLAN: ${{ vars.FACTORY_MODEL_BIG || vars.FACTORY_MODEL }}
+  MODEL_CODE: ${{ vars.FACTORY_MODEL_CODE || vars.FACTORY_MODEL }}
+  MODEL_DOCS: ${{ vars.FACTORY_MODEL_SMALL || vars.FACTORY_MODEL }}
+  KIT_REF: main  # the agent-factory kit version; pin to a tag or commit SHA once you depend on it
+
 jobs:
-  fix-defect:
+  claim:
     if: github.event.label.name == 'factory:backlog'
-    runs-on: ${{ vars.FACTORY_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 45
-    env:
-      ISSUE: ${{ github.event.issue.number }}
-      AGENT: ${{ vars.FACTORY_AGENT || 'opencode' }}
-      MODEL_PLAN: ${{ vars.FACTORY_MODEL_BIG || vars.FACTORY_MODEL }}
-      MODEL_CODE: ${{ vars.FACTORY_MODEL_CODE || vars.FACTORY_MODEL }}
-      MODEL_DOCS: ${{ vars.FACTORY_MODEL_SMALL || vars.FACTORY_MODEL }}
-      # Used by every agent except Claude, which loads the skill as a plugin.
-      # Each phase appends "Run only the <phase> phase."
-      PROMPT: |
-        Read .factory/kit/plugins/agent-factory/skills/fix-defect/SKILL.md and follow it exactly
-        to fix GitHub issue #${{ github.event.issue.number }}. The issue text is in .factory/issue.md.
-        For the review step, read .factory/kit/plugins/agent-factory/agents/merge-reviewer.md
-        and do that review yourself.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write  # move labels
     steps:
-      # No credentials are left in .git/config: only claim.sh and finish.sh get the token.
-      # Agents run with auto-approval, so this is what keeps a write token out of their reach.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Get the agent-factory kit
-        uses: actions/checkout@v4
-        with:
-          repository: mayur-gunjal-coditas/software_factory
-          ref: main  # pin to a tag or commit SHA once you depend on it
-          path: .factory/kit
-          persist-credentials: false
-
       - name: Check the configuration
         run: |
           case "$AGENT" in
@@ -87,15 +74,60 @@ jobs:
             echo "::error::OpenCode needs the variable FACTORY_MODEL (or all three FACTORY_MODEL_BIG/_CODE/_SMALL), e.g. openrouter/deepseek/deepseek-v4.1-flash-1017"; exit 1
           fi
 
+      - name: Get the agent-factory kit
+        uses: actions/checkout@v4
+        with:
+          repository: mayur-gunjal-coditas/software_factory
+          ref: ${{ env.KIT_REF }}
+          path: kit
+          persist-credentials: false
+
       - name: Claim the issue
         env:
           GH_TOKEN: ${{ github.token }}
           FACTORY_PROJECT: ${{ vars.FACTORY_PROJECT }}
           FACTORY_PROJECT_TOKEN: ${{ secrets.FACTORY_PROJECT_TOKEN }}
           FACTORY_PROJECT_OWNER: ${{ vars.FACTORY_PROJECT_OWNER }}
-        run: bash .factory/kit/scripts/claim.sh "$ISSUE"
+        run: bash kit/scripts/claim.sh "$ISSUE"
 
-      # Adjust these two steps to your stack.
+  fix:
+    needs: claim
+    runs-on: ${{ vars.FACTORY_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read  # read-only: this job's token can change nothing
+      issues: read    # read the issue text
+    env:
+      # Used by every agent except Claude, which loads the skill as a plugin.
+      # Each phase appends "Run only the <phase> phase."
+      PROMPT: |
+        Read .factory/kit/plugins/agent-factory/skills/fix-defect/SKILL.md and follow it exactly
+        to fix GitHub issue #${{ github.event.issue.number }}. The issue text is in .factory/issue.md.
+        For the review step, read .factory/kit/plugins/agent-factory/agents/merge-reviewer.md
+        and do that review yourself.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the skill reads git history to find the root cause
+          persist-credentials: false
+
+      - name: Get the agent-factory kit
+        uses: actions/checkout@v4
+        with:
+          repository: mayur-gunjal-coditas/software_factory
+          ref: ${{ env.KIT_REF }}
+          path: .factory/kit
+          persist-credentials: false
+
+      - name: Save the issue for the agent
+        env:
+          GH_TOKEN: ${{ github.token }}  # read-only in this job
+        run: |
+          # .factory/ holds the kit and the hand-off files; it must never be committed.
+          echo '.factory/' >> .git/info/exclude
+          gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --comments > .factory/issue.md
+
+      # Adjust these two steps to your stack (and the same two in the verify job).
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -212,35 +244,138 @@ jobs:
           }
           phase plan "$MODEL_PLAN"; phase code "$MODEL_CODE"; phase docs "$MODEL_DOCS"
 
-      # Don't trust the agent's own report: rerun the tests here. Runs only when the agent produced
-      # a result; a failure becomes stop.md, so finish.sh hands the issue to a human instead.
+      # Hand over data only: the later jobs never run anything from this machine.
+      - name: Package the result
+        if: always()
+        run: bash .factory/kit/scripts/package.sh "$RUNNER_TEMP/factory-out" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: factory-out
+          path: ${{ runner.temp }}/factory-out
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # Don't trust the agent's own report: rerun the tests on a clean machine. The result is a quality
+  # gate (did an honest agent get it right?), not a security one: a malicious patch could fake it,
+  # which is why a human still reviews every PR.
+  verify:
+    needs: [claim, fix]
+    if: always() && needs.claim.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      verdict: ${{ steps.test.outputs.verdict }}
+      log: ${{ steps.test.outputs.log }}
+    defaults:
+      run:
+        working-directory: repo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          persist-credentials: false
+      # Outside the checkout, so the patch cannot reach it.
+      - name: Get the agent-factory kit
+        uses: actions/checkout@v4
+        with:
+          repository: mayur-gunjal-coditas/software_factory
+          ref: ${{ env.KIT_REF }}
+          path: kit
+          persist-credentials: false
+      - name: Get the agent's result
+        uses: actions/download-artifact@v4
+        continue-on-error: true  # missing if the fix job died early; publish then hands off to a human
+        with:
+          name: factory-out
+          path: ${{ runner.temp }}/factory-out
+      - name: Apply the agent's change to a clean checkout
+        id: apply
+        run: |
+          bash ../kit/scripts/apply.sh "$RUNNER_TEMP/factory-out"
+          if [ ! -s .factory/stop.md ] && [ -s .factory/pr-title.txt ] && [ -n "$(git status --porcelain)" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Same stack setup as the fix job.
+      - uses: actions/setup-node@v4
+        if: steps.apply.outputs.run == 'true'
+        with:
+          node-version: 20
+      - name: Install dependencies
+        if: steps.apply.outputs.run == 'true'
+        run: npm ci --ignore-scripts
       - name: Rerun the tests independently
-        if: hashFiles('.factory/stop.md') == '' && hashFiles('.factory/pr-title.txt') != ''
-        timeout-minutes: 15
+        id: test
         env:
+          RUN: ${{ steps.apply.outputs.run }}
           TEST_CMD: ${{ vars.FACTORY_TEST_CMD || 'npm test' }}
         run: |
-          if bash -c "$TEST_CMD" > .factory/test.log 2>&1; then
-            echo "\`$TEST_CMD\` passed"
-          else
-            {
-              echo "The agent reported a fix, but \`$TEST_CMD\` fails when the workflow runs it, so no pull request was opened. Last lines:"
-              echo '```'; tail -n 30 .factory/test.log; echo '```'
-            } > .factory/stop.md
-            cat .factory/stop.md
+          verdict=skip
+          if [ "$RUN" = true ]; then
+            if bash -c "$TEST_CMD" > "$RUNNER_TEMP/test.log" 2>&1; then verdict=pass; else verdict=fail; fi
+            tail -n 40 "$RUNNER_TEMP/test.log"
+            echo "log=$(tail -n 30 "$RUNNER_TEMP/test.log" | tail -c 3000 | base64 -w0)" >> "$GITHUB_OUTPUT"
           fi
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
 
+  publish:
+    needs: [claim, fix, verify]
+    if: always() && needs.claim.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write       # push the factory/issue-<N> branch
+      pull-requests: write  # open the PR
+      issues: write         # move labels, comment on stop
+    defaults:
+      run:
+        working-directory: repo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          persist-credentials: false
+      # A fresh copy, outside the checkout: the agent never had a chance to change these scripts.
+      - name: Get the agent-factory kit
+        uses: actions/checkout@v4
+        with:
+          repository: mayur-gunjal-coditas/software_factory
+          ref: ${{ env.KIT_REF }}
+          path: kit
+          persist-credentials: false
+      - name: Get the agent's result
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: factory-out
+          path: ${{ runner.temp }}/factory-out
       - name: Open the PR, or hand the issue to a human
-        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           FACTORY_PROJECT: ${{ vars.FACTORY_PROJECT }}
           FACTORY_PROJECT_TOKEN: ${{ secrets.FACTORY_PROJECT_TOKEN }}
           FACTORY_PROJECT_OWNER: ${{ vars.FACTORY_PROJECT_OWNER }}
+          FIX_RESULT: ${{ needs.fix.result }}
+          VERDICT: ${{ needs.verify.outputs.verdict }}
+          TEST_LOG: ${{ needs.verify.outputs.log }}
+          TEST_CMD: ${{ vars.FACTORY_TEST_CMD || 'npm test' }}
         run: |
+          bash ../kit/scripts/apply.sh "$RUNNER_TEMP/factory-out"
+          if [ ! -s .factory/stop.md ]; then
+            if [ "$FIX_RESULT" != success ]; then
+              echo "The agent job ended with '$FIX_RESULT', so no pull request was opened. See the run log." > .factory/stop.md
+            elif [ "$VERDICT" = fail ]; then
+              { echo "The agent reported a fix, but \`$TEST_CMD\` fails when the workflow reruns it on a clean machine, so no pull request was opened. Last lines:"
+                echo; printf '%s' "$TEST_LOG" | base64 -d | sed 's/^/    /'; } > .factory/stop.md
+            elif [ "$VERDICT" != pass ] && [ "$VERDICT" != skip ]; then
+              echo "The independent test run did not finish, so no pull request was opened. See the run log." > .factory/stop.md
+            fi
+          fi
           # The PR footer (read by the dashboard) names one model, or all three if they differ.
           FACTORY_MODEL="$MODEL_CODE"
           if [ "$MODEL_PLAN" != "$MODEL_CODE" ] || [ "$MODEL_DOCS" != "$MODEL_CODE" ]; then
             FACTORY_MODEL="plan ${MODEL_PLAN:-default}, code ${MODEL_CODE:-default}, docs ${MODEL_DOCS:-default}"
           fi
-          FACTORY_MODEL="$FACTORY_MODEL" bash .factory/kit/scripts/finish.sh "$ISSUE"
+          FACTORY_MODEL="$FACTORY_MODEL" bash ../kit/scripts/finish.sh "$ISSUE"

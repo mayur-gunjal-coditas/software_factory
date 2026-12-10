@@ -26,10 +26,11 @@ flowchart LR
     G["Review the PR<br/>board or GitHub"]
     H["Approve and merge<br/>pinned commit, Done"]
   end
-  subgraph Workflow["Workflow: factory.yml (GitHub token only in Claim and Hand off)"]
+  subgraph Workflow["Workflow: factory.yml (write token only in Claim and Hand off)"]
     B["Check config"]
     C["Claim<br/>claim.sh, in-progress"]
-    F["Hand off<br/>finish.sh: push, open PR"]
+    V["Verify, fresh machine<br/>apply patch, rerun tests"]
+    F["Hand off, fresh machine<br/>finish.sh: push, open PR"]
     N["Needs human<br/>comment says why"]
   end
   subgraph Agent["Agent: no GitHub token, one run per phase"]
@@ -38,7 +39,8 @@ flowchart LR
     M["Docs · small model<br/>PR title and body"]
   end
   A -- label event --> B --> C -- "issue.md (text only)" --> D -- plan.md --> E -- "diff, evidence.md" --> M
-  M -- diff + PR text --> F -- "PR, factory:verify" --> G -- approve --> H
+  M -- "patch + PR text (data only)" --> V -- tests pass --> F -- "PR, factory:verify" --> G -- approve --> H
+  V -- tests fail --> N
   F -- "stop, no diff, .github change" --> N
   G -. reject .-> N
   classDef human stroke:#d01e12,color:#d01e12
@@ -128,12 +130,26 @@ footer, and the dashboard badge, name all three models when they differ.
 Three runs send more requests than one: mind the daily limit of free models.
 
 The template fetches this repo's `main` branch for the skill and scripts. Pin
-`ref:` to a tag or commit SHA once you rely on it, so an update here cannot
-change your pipeline without you knowing.
+`KIT_REF` at the top of the workflow to a tag or commit SHA once you rely on
+it, so an update here cannot change your pipeline without you knowing.
 
 **Security:** the agent reads issue text, which anyone who can open an issue
-can write. The skill treats it as untrusted, the agent has no GitHub access,
-and `finish.sh` refuses changes under `.github/`.
+can write, and it runs with auto-approval, so assume a misled agent can do
+anything on its machine (hosted runners even allow `sudo`). The workflow is
+built for that. Each of its four jobs runs on a fresh machine:
+
+| Job | Token | Does |
+|---|---|---|
+| `claim` | issues: write | Checks the config, labels the issue in-progress |
+| `fix` | **read-only** | Runs the agent, then [package.sh](scripts/package.sh) turns its result into plain data: a patch and the hand-off text |
+| `verify` | read-only | [apply.sh](scripts/apply.sh) applies the patch to a clean checkout; reruns your tests |
+| `publish` | write | Applies the patch to a clean checkout, then `finish.sh` opens the PR or hands the issue to a human |
+
+Nothing from the agent's machine is ever run with a write token: the publish
+job uses its own fresh copy of the kit and treats the patch as data. `git
+apply` refuses paths outside the repo, inside `.git/`, or through symlinks,
+and `finish.sh` refuses changes under `.github/`. The skill also treats issue
+text as untrusted.
 
 ## Open-source models
 
@@ -328,6 +344,7 @@ it should refuse.
 | [plugins/agent-factory/skills/fix-defect](plugins/agent-factory/skills/fix-defect/SKILL.md) | The procedure the agent follows |
 | [plugins/agent-factory/agents/merge-reviewer.md](plugins/agent-factory/agents/merge-reviewer.md) | The reviewer that scores merge confidence |
 | [scripts/claim.sh](scripts/claim.sh), [scripts/finish.sh](scripts/finish.sh) | The workflow's GitHub steps, shared by every template |
+| [scripts/package.sh](scripts/package.sh), [scripts/apply.sh](scripts/apply.sh) | Carry the agent's result to a fresh machine as data: a patch and the hand-off text |
 | [templates/factory.yml](templates/factory.yml) | The GitHub Actions workflow, for every agent |
 | [.claude-plugin/](.claude-plugin/marketplace.json) | Claude Code plugin marketplace |
 | [.codex-plugin/](.codex-plugin/plugin.json), [.agents/plugins/](.agents/plugins/marketplace.json) | Codex plugin and marketplace |
@@ -335,6 +352,7 @@ it should refuse.
 | [docs/](docs/index.html) | The dashboard page, for GitHub Pages |
 | [local/](local/README.md) | The dashboard on your own machine, with approve and reject |
 | [tests/finish.test.sh](tests/finish.test.sh) | Tests for `finish.sh`, run with `bash tests/finish.test.sh` |
+| [tests/apply.test.sh](tests/apply.test.sh) | Tests for `package.sh` and `apply.sh`, including refused malicious patches |
 | [tests/board.test.js](tests/board.test.js) | Tests for the dashboard's logic, run with `node tests/board.test.js` |
 
 ## Credits
