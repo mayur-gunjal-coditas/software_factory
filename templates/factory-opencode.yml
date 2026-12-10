@@ -1,0 +1,79 @@
+# agent-factory for OpenCode (any provider, including open-source models):
+# copy to .github/workflows/factory.yml in your repo.
+# Label an issue "factory:backlog" and the factory tries to open a tested PR for it.
+# Needs: repo variable FACTORY_MODEL in provider/model form (for example an
+# OpenRouter model id), and the matching API key secret (OPENROUTER_API_KEY below).
+# Status: beta, not yet run end to end. Results depend on the model's tool calling.
+name: agent-factory
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write       # push the factory/issue-<N> branch
+  pull-requests: write  # open the PR
+  issues: write         # move labels, comment on stop
+
+concurrency:
+  group: agent-factory-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  fix-defect:
+    if: github.event.label.name == 'factory:backlog'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Get the agent-factory kit
+        uses: actions/checkout@v4
+        with:
+          repository: mayur-gunjal-coditas/software_factory
+          ref: main  # pin to a tag or commit SHA once you depend on it
+          path: .factory/kit
+
+      - name: Claim the issue
+        run: bash .factory/kit/scripts/claim.sh "$ISSUE"
+
+      # Adjust these two steps to your stack.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install OpenCode
+        run: npm install -g opencode-ai@1.19.6
+
+      # Uses your repo's own OpenCode config if it has one; otherwise sets just the model.
+      - name: Choose the model
+        env:
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+        run: |
+          if [ ! -e opencode.json ] && [ ! -e opencode.jsonc ] && [ ! -e .opencode/opencode.json ] && [ ! -e .opencode/opencode.jsonc ]; then
+            printf '{"$schema":"https://opencode.ai/config.json","model":"%s"}\n' "$FACTORY_MODEL" > opencode.json
+            echo 'opencode.json' >> .git/info/exclude
+          fi
+
+      # The agent only edits code and writes .factory/ hand-off files. It has no GitHub access.
+      - name: Run the factory
+        timeout-minutes: 35
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PROMPT: |
+            Read .factory/kit/plugins/agent-factory/skills/fix-defect/SKILL.md and follow it exactly
+            to fix GitHub issue #${{ github.event.issue.number }}. The issue text is in .factory/issue.md.
+            For the review step, read .factory/kit/plugins/agent-factory/agents/merge-reviewer.md
+            and do that review yourself.
+        run: opencode run "$PROMPT"
+
+      - name: Open the PR, or hand the issue to a human
+        if: always()
+        run: bash .factory/kit/scripts/finish.sh "$ISSUE"

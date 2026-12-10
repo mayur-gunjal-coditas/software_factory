@@ -1,0 +1,12 @@
+{
+  "name": "agent-factory",
+  "version": "0.1.0",
+  "description": "Turns a GitHub issue labelled factory:backlog into a tested, reviewed pull request. Never merges.",
+  "repository": "https://github.com/mayur-gunjal-coditas/software_factory",
+  "keywords": ["software-factory", "github-actions", "tdd", "code-review", "automation"],
+  "skills": "./plugins/agent-factory/skills/",
+  "interface": {
+    "displayName": "agent-factory",
+    "shortDescription": "Issue in, tested and reviewed pull request out. A human merges."
+  }
+}
