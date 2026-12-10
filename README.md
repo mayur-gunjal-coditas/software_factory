@@ -171,6 +171,43 @@ right reason. Smaller models are more likely to stop with
 `factory:needs-human`. That is the safe failure: `finish.sh` never opens a
 PR without a code change and a description, and never one touching `.github/`.
 
+## Watch the factory
+
+There are three views. Use whichever you like; the last two are optional.
+
+**1. GitHub itself (no setup).** Filter issues by `label:factory:needs-human`
+or `label:factory:verify`. Each run is in the Actions tab under *Agent factory*.
+Every factory PR and comment ends with a footer naming the agent and model.
+
+**2. A GitHub Projects board.** The factory moves each issue's card as it
+works.
+
+1. Create a Project (Board layout). Give its *Status* field these options:
+   `Backlog`, `In progress`, `Verify`, `Needs human`, `Done`.
+2. In the Project's *Workflows*, turn on *Item closed* → `Done`.
+3. Create a classic personal access token with the `project` scope. Add it as
+   the secret `FACTORY_PROJECT_TOKEN`. The built-in `GITHUB_TOKEN` cannot edit
+   Projects.
+4. Set the variable `FACTORY_PROJECT` to the Project's number (from its URL).
+   If the Project belongs to another user or org, also set
+   `FACTORY_PROJECT_OWNER`.
+
+If the board can't be updated, the run logs a warning and carries on.
+
+**3. The dashboard page.** [docs/index.html](docs/index.html) is a static
+page that reads the public GitHub API and shows the five columns, each PR's
+merge confidence and run result, and a merge rate per agent. Turn on GitHub
+Pages for this repo (Settings → Pages → `main`, folder `/docs`), then open:
+
+```text
+https://mayur-gunjal-coditas.github.io/software_factory/?repo=<owner>/<repo>
+```
+
+It works without a token, but GitHub allows 60 calls an hour. Each load makes
+3 calls. A read-only fine-grained token raises the limit and turns on refresh
+every minute. The page keeps the token in that browser tab only and sends it
+nowhere but `api.github.com`.
+
 ## Use it in your coding tool directly
 
 **Claude Code:**
@@ -211,7 +248,10 @@ it should refuse.
 | [templates/factory.yml](templates/factory.yml) | The GitHub Actions workflow, for every agent |
 | [.claude-plugin/](.claude-plugin/marketplace.json) | Claude Code plugin marketplace |
 | [.codex-plugin/](.codex-plugin/plugin.json), [.agents/plugins/](.agents/plugins/marketplace.json) | Codex plugin and marketplace |
+| [scripts/project-sync.sh](scripts/project-sync.sh) | Optional: moves the issue's card on a GitHub Projects board |
+| [docs/](docs/index.html) | The dashboard page, for GitHub Pages |
 | [tests/finish.test.sh](tests/finish.test.sh) | Tests for `finish.sh`, run with `bash tests/finish.test.sh` |
+| [tests/board.test.js](tests/board.test.js) | Tests for the dashboard's logic, run with `node tests/board.test.js` |
 
 ## Credits
 

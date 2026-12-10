@@ -16,3 +16,4 @@ mkdir -p .factory
 # .factory/ holds the kit and the agent's hand-off files; it must never be committed.
 grep -qxF '.factory/' .git/info/exclude 2>/dev/null || echo '.factory/' >> .git/info/exclude
 gh issue view "$issue" -R "$repo" --comments > .factory/issue.md
+bash "$(dirname "$0")/project-sync.sh" "$issue" "In progress"

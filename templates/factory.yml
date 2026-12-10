@@ -9,6 +9,9 @@
 #                     codex        an OpenAI model id (optional)
 #                     antigravity  a slug from `agy models` (optional)
 #   FACTORY_RUNNER  runner label, default ubuntu-latest; e.g. self-hosted for your own GPU machine
+#   FACTORY_PROJECT optional: a GitHub Projects board number; cards then follow each issue's stage.
+#                   Also needs the secret FACTORY_PROJECT_TOKEN (classic token with the project scope).
+#   FACTORY_PROJECT_OWNER optional: the board's owner, if not this repo's owner.
 #
 # And the secret for your agent:
 #   opencode     OPENROUTER_API_KEY (or your provider's key: change the env name in the OpenCode step)
@@ -76,6 +79,9 @@ jobs:
       - name: Claim the issue
         env:
           GH_TOKEN: ${{ github.token }}
+          FACTORY_PROJECT: ${{ vars.FACTORY_PROJECT }}
+          FACTORY_PROJECT_TOKEN: ${{ secrets.FACTORY_PROJECT_TOKEN }}
+          FACTORY_PROJECT_OWNER: ${{ vars.FACTORY_PROJECT_OWNER }}
         run: bash .factory/kit/scripts/claim.sh "$ISSUE"
 
       # Adjust these two steps to your stack.
@@ -147,4 +153,7 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          FACTORY_PROJECT: ${{ vars.FACTORY_PROJECT }}
+          FACTORY_PROJECT_TOKEN: ${{ secrets.FACTORY_PROJECT_TOKEN }}
+          FACTORY_PROJECT_OWNER: ${{ vars.FACTORY_PROJECT_OWNER }}
         run: bash .factory/kit/scripts/finish.sh "$ISSUE"

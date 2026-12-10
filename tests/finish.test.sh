@@ -12,6 +12,9 @@ stub=$(mktemp -d)
 cat > "$stub/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
+# GH_FAIL_PROJECT=1 simulates a broken Projects board.
+if [ "${GH_FAIL_PROJECT:-}" = 1 ] && [ "$1" = project ]; then exit 1; fi
+exit 0
 EOF
 chmod +x "$stub/gh"
 # A dummy GH_TOKEN exercises the auth-header push path; a local origin ignores the header.
@@ -70,5 +73,30 @@ check "good run -> PR opened, labelled verify" \
   'grep -q "pr create .*--head factory/issue-5" "$GH_LOG" && grep -q "add-label factory:verify" "$GH_LOG"'
 check "good run -> PR body starts with Fixes #5" '[ "$(head -n 1 .factory/pr.md)" = "Fixes #5" ]'
 check "good run -> .factory/ not committed" '! git show --stat HEAD | grep -q "\.factory"'
+
+check "no project configured -> board never touched" '! grep -q "^project" "$GH_LOG"'
+
+new_repo
+echo "two" > app.txt
+echo "fix: handle two" > .factory/pr-title.txt; echo "## Defect" > .factory/pr-body.md
+AGENT=opencode FACTORY_MODEL=openrouter/x/y FACTORY_PROJECT=3 FACTORY_PROJECT_TOKEN=t \
+  bash "$finish" 5 > /dev/null
+check "PR body ends with the agent and model footer" \
+  'tail -n 1 .factory/pr.md | grep -q "agent: opencode · model: openrouter/x/y"'
+check "project configured -> card moved to Verify" \
+  'grep -q "^project item-edit 3 --owner me --url https://github.com/me/repo/issues/5 --field Status --value Verify" "$GH_LOG"'
+
+new_repo
+echo "Too vague." > .factory/stop.md
+FACTORY_PROJECT=3 FACTORY_PROJECT_TOKEN=t bash "$finish" 5 > /dev/null
+check "stop -> card moved to Needs human, footer in comment" \
+  'grep -q "field Status --value Needs human" "$GH_LOG" && grep -q "agent-factory · agent:" .factory/comment.md'
+
+new_repo
+echo "two" > app.txt
+echo "fix: handle two" > .factory/pr-title.txt; echo "## Defect" > .factory/pr-body.md
+if GH_FAIL_PROJECT=1 FACTORY_PROJECT=3 FACTORY_PROJECT_TOKEN=t bash "$finish" 5 > /dev/null 2>&1; then status=0; else status=$?; fi
+check "broken board -> run still succeeds and labels verify" \
+  '[ "$status" = 0 ] && grep -q "add-label factory:verify" "$GH_LOG"'
 
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

@@ -10,12 +10,16 @@ issue="$1"
 repo="$GITHUB_REPOSITORY"
 branch="factory/issue-$issue"
 log="${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/${GITHUB_RUN_ID:-unknown}"
+here=$(cd "$(dirname "$0")" && pwd)
+# Read by the dashboard to compare agents. AGENT and FACTORY_MODEL come from the workflow.
+footer="_agent-factory · agent: ${AGENT:-unknown} · model: ${FACTORY_MODEL:-default}_"
 mkdir -p .factory
 
 to_human() {
-  printf '%s\n\nRun log: %s\n' "$1" "$log" > .factory/comment.md
+  printf '%s\n\nRun log: %s\n\n%s\n' "$1" "$log" "$footer" > .factory/comment.md
   gh issue edit "$issue" -R "$repo" --remove-label factory:in-progress --add-label factory:needs-human
   gh issue comment "$issue" -R "$repo" --body-file .factory/comment.md
+  bash "$here/project-sync.sh" "$issue" "Needs human"
   exit 0
 }
 
@@ -35,7 +39,7 @@ if printf '%s\n' "$changed" | grep -q '^\.github/'; then
 fi
 
 title=$(head -n 1 .factory/pr-title.txt)
-{ printf 'Fixes #%s\n\n' "$issue"; cat .factory/pr-body.md; } > .factory/pr.md
+{ printf 'Fixes #%s\n\n' "$issue"; cat .factory/pr-body.md; printf '\n\n%s\n' "$footer"; } > .factory/pr.md
 
 git switch -q -c "$branch"
 git add -A
@@ -50,3 +54,4 @@ git "${auth[@]}" push -q origin "$branch" ||
   to_human "Could not push branch $branch. If it is left over from an earlier run, delete it and label the issue factory:backlog again."
 gh pr create -R "$repo" --head "$branch" --title "$title" --body-file .factory/pr.md
 gh issue edit "$issue" -R "$repo" --remove-label factory:in-progress --add-label factory:verify
+bash "$here/project-sync.sh" "$issue" "Verify"
