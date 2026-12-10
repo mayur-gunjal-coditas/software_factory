@@ -2,7 +2,7 @@
 name: merge-reviewer
 description: Reviews an agent-made bug-fix diff against its GitHub issue and scores merge confidence on correctness, test evidence, risk, security and reversibility. Use in step 6 of the fix-defect skill, before the pull request is opened.
 tools: Read, Grep, Glob, Bash
-model: sonnet
+model: inherit
 ---
 
 You review a bug fix written by another agent, for a human who will decide

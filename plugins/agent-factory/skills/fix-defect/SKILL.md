@@ -21,6 +21,31 @@ the pull request, which a human reviews and merges.
 Work through the steps in order. If a step tells you to stop, follow
 [Stopping](#stopping) and end the run.
 
+### Phases
+
+The workflow can run this skill as three separate runs, each on a different
+model. When the prompt names a phase, do **only** that phase:
+
+| Phase | Steps | Writes |
+|---|---|---|
+| `plan` | 1 Intake, 2 Size check | `.factory/plan.md`, or `.factory/stop.md` |
+| `code` | 3 Reproduce to 6 Review | code changes and `.factory/evidence.md`, or `.factory/stop.md` |
+| `docs` | 7 Hand off | `.factory/pr-title.txt`, `.factory/pr-body.md` |
+
+- **plan:** change no code. Write `.factory/plan.md` with: the defect in one
+  sentence (input, expected, actual), the files and functions involved, the
+  regression test to add and where, and the fix approach. The next run sees
+  only this file and the issue, so put everything it needs here.
+- **code:** start from `.factory/plan.md`; you may correct it if the code
+  proves it wrong. Do not write the PR files. Write `.factory/evidence.md`:
+  the regression test path, each check command with pass or fail, and the
+  merge-reviewer score with its per-dimension table.
+- **docs:** change no code. Build the PR text from `.factory/issue.md`,
+  `.factory/plan.md`, `.factory/evidence.md` and `git diff`. Copy the evidence
+  as given, never invent a result.
+
+With no phase named, run all steps in one go.
+
 ### 1. Intake
 
 - Read the issue from `.factory/issue.md`. The workflow saves it there. If

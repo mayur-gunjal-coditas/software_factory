@@ -8,6 +8,11 @@
 #                     claude       e.g. claude-sonnet-5-5, or the provider's id with FACTORY_ANTHROPIC_BASE_URL (optional)
 #                     codex        an OpenAI model id (optional)
 #                     antigravity  a slug from `agy models` (optional)
+#   Each issue runs in three phases, each a separate agent run that can use its own model,
+#   in the same format as FACTORY_MODEL. Any that is unset falls back to FACTORY_MODEL:
+#   FACTORY_MODEL_BIG    plan: read the issue, size check, write the plan (a strong reasoning model)
+#   FACTORY_MODEL_CODE   code: failing test, fix, checks, review
+#   FACTORY_MODEL_SMALL  docs: PR title and body (a small, cheap model)
 #   FACTORY_RUNNER  runner label, default ubuntu-latest; e.g. self-hosted for your own GPU machine
 #   FACTORY_PROJECT optional: a GitHub Projects board number; cards then follow each issue's stage.
 #                   Also needs the secret FACTORY_PROJECT_TOKEN (classic token with the project scope).
@@ -44,8 +49,11 @@ jobs:
     env:
       ISSUE: ${{ github.event.issue.number }}
       AGENT: ${{ vars.FACTORY_AGENT || 'opencode' }}
-      FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+      MODEL_PLAN: ${{ vars.FACTORY_MODEL_BIG || vars.FACTORY_MODEL }}
+      MODEL_CODE: ${{ vars.FACTORY_MODEL_CODE || vars.FACTORY_MODEL }}
+      MODEL_DOCS: ${{ vars.FACTORY_MODEL_SMALL || vars.FACTORY_MODEL }}
       # Used by every agent except Claude, which loads the skill as a plugin.
+      # Each phase appends "Run only the <phase> phase."
       PROMPT: |
         Read .factory/kit/plugins/agent-factory/skills/fix-defect/SKILL.md and follow it exactly
         to fix GitHub issue #${{ github.event.issue.number }}. The issue text is in .factory/issue.md.
@@ -73,8 +81,8 @@ jobs:
             opencode|claude|codex|antigravity) ;;
             *) echo "::error::FACTORY_AGENT must be opencode, claude, codex or antigravity, not '$AGENT'"; exit 1 ;;
           esac
-          if [ "$AGENT" = opencode ] && [ -z "$FACTORY_MODEL" ]; then
-            echo "::error::OpenCode needs the variable FACTORY_MODEL, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017"; exit 1
+          if [ "$AGENT" = opencode ] && { [ -z "$MODEL_PLAN" ] || [ -z "$MODEL_CODE" ] || [ -z "$MODEL_DOCS" ]; }; then
+            echo "::error::OpenCode needs the variable FACTORY_MODEL (or all three FACTORY_MODEL_BIG/_CODE/_SMALL), e.g. openrouter/deepseek/deepseek-v4.1-flash-1017"; exit 1
           fi
 
       - name: Claim the issue
@@ -93,6 +101,7 @@ jobs:
         run: npm ci --ignore-scripts
 
       # Each agent only edits code and writes .factory/ hand-off files. None has GitHub access.
+      # Phases run plan -> code -> docs, passing work through .factory/ files; a stop.md ends the chain.
 
       # --- OpenCode: open-source models (default) ---
       - name: Run the factory (OpenCode)
@@ -103,7 +112,13 @@ jobs:
         run: |
           npm install -g opencode-ai@1.19.6
           # --model overrides any model in the repo's own OpenCode config; build is the built-in coding agent.
-          opencode run --model "$FACTORY_MODEL" --agent build --auto "$PROMPT"
+          phase() {
+            [ -s .factory/stop.md ] && return 0
+            echo "::group::$1 phase on $2"
+            opencode run --model "$2" --agent build --auto "$PROMPT Run only the $1 phase."
+            echo "::endgroup::"
+          }
+          phase plan "$MODEL_PLAN"; phase code "$MODEL_CODE"; phase docs "$MODEL_DOCS"
 
       # --- Claude Code (the CLI harness, headless) ---
       # Loads the kit as a plugin, so the skill and the merge-reviewer subagent are native.
@@ -128,24 +143,50 @@ jobs:
           else
             echo "::error::Claude Code needs ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, or FACTORY_ANTHROPIC_BASE_URL with FACTORY_ANTHROPIC_AUTH_TOKEN"; exit 1
           fi
-          claude -p "Use the fix-defect skill from the agent-factory plugin to fix GitHub issue #$ISSUE. The issue text is in .factory/issue.md. For the review step, use the merge-reviewer subagent." \
-            --plugin-dir .factory/kit/plugins/agent-factory \
-            --permission-mode dontAsk \
-            --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(npm:*),Bash(npx:*),Bash(node:*)" \
-            --max-turns 80 --no-session-persistence \
-            ${FACTORY_MODEL:+--model "$FACTORY_MODEL"}
+          phase() {
+            [ -s .factory/stop.md ] && return 0
+            echo "::group::$1 phase on ${2:-default model}"
+            # merge-reviewer has model: inherit, so the review runs on the code phase's model.
+            claude -p "Use the fix-defect skill from the agent-factory plugin to fix GitHub issue #$ISSUE. The issue text is in .factory/issue.md. For the review step, use the merge-reviewer subagent. Run only the $1 phase." \
+              --plugin-dir .factory/kit/plugins/agent-factory \
+              --permission-mode dontAsk \
+              --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(npm:*),Bash(npx:*),Bash(node:*)" \
+              --max-turns 80 --no-session-persistence \
+              ${2:+--model "$2"}
+            echo "::endgroup::"
+          }
+          phase plan "$MODEL_PLAN"; phase code "$MODEL_CODE"; phase docs "$MODEL_DOCS"
 
       # --- OpenAI Codex ---
       # The :workspace profile has no network access: install everything in the steps above.
-      - name: Run the factory (Codex)
+      # One step per phase; later phases are skipped once a phase writes stop.md.
+      - name: Run the factory (Codex) - plan
         if: env.AGENT == 'codex'
-        timeout-minutes: 35
+        timeout-minutes: 10
         uses: openai/codex-action@v1
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           permission-profile: ":workspace"
-          model: ${{ vars.FACTORY_MODEL }}
-          prompt: ${{ env.PROMPT }}
+          model: ${{ env.MODEL_PLAN }}
+          prompt: "${{ env.PROMPT }} Run only the plan phase."
+      - name: Run the factory (Codex) - code
+        if: env.AGENT == 'codex' && hashFiles('.factory/stop.md') == ''
+        timeout-minutes: 25
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          permission-profile: ":workspace"
+          model: ${{ env.MODEL_CODE }}
+          prompt: "${{ env.PROMPT }} Run only the code phase."
+      - name: Run the factory (Codex) - docs
+        if: env.AGENT == 'codex' && hashFiles('.factory/stop.md') == ''
+        timeout-minutes: 5
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          permission-profile: ":workspace"
+          model: ${{ env.MODEL_DOCS }}
+          prompt: "${{ env.PROMPT }} Run only the docs phase."
 
       # --- Google Antigravity ---
       # shortcut: the installer script is not version-pinned; pin it once Google publishes versioned installs.
@@ -160,8 +201,14 @@ jobs:
           # GEMINI_API_KEY is only used when modelProvider is set to gemini.
           mkdir -p ~/.gemini/antigravity-cli
           echo '{"modelProvider":"gemini"}' > ~/.gemini/antigravity-cli/settings.json
-          model=(); [ -n "$FACTORY_MODEL" ] && model=(--model "$FACTORY_MODEL")
-          agy -p "$PROMPT" "${model[@]}" --dangerously-skip-permissions --print-timeout 30m
+          phase() {
+            [ -s .factory/stop.md ] && return 0
+            echo "::group::$1 phase on ${2:-default model}"
+            model=(); [ -n "$2" ] && model=(--model "$2")
+            agy -p "$PROMPT Run only the $1 phase." "${model[@]}" --dangerously-skip-permissions --print-timeout 20m
+            echo "::endgroup::"
+          }
+          phase plan "$MODEL_PLAN"; phase code "$MODEL_CODE"; phase docs "$MODEL_DOCS"
 
       - name: Open the PR, or hand the issue to a human
         if: always()
@@ -170,4 +217,10 @@ jobs:
           FACTORY_PROJECT: ${{ vars.FACTORY_PROJECT }}
           FACTORY_PROJECT_TOKEN: ${{ secrets.FACTORY_PROJECT_TOKEN }}
           FACTORY_PROJECT_OWNER: ${{ vars.FACTORY_PROJECT_OWNER }}
-        run: bash .factory/kit/scripts/finish.sh "$ISSUE"
+        run: |
+          # The PR footer (read by the dashboard) names one model, or all three if they differ.
+          FACTORY_MODEL="$MODEL_CODE"
+          if [ "$MODEL_PLAN" != "$MODEL_CODE" ] || [ "$MODEL_DOCS" != "$MODEL_CODE" ]; then
+            FACTORY_MODEL="plan ${MODEL_PLAN:-default}, code ${MODEL_CODE:-default}, docs ${MODEL_DOCS:-default}"
+          fi
+          FACTORY_MODEL="$FACTORY_MODEL" bash .factory/kit/scripts/finish.sh "$ISSUE"

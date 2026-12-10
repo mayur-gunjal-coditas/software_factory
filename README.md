@@ -32,12 +32,13 @@ flowchart LR
     F["Hand off<br/>finish.sh: push, open PR"]
     N["Needs human<br/>comment says why"]
   end
-  subgraph Agent["Agent: no GitHub token"]
-    D["Read and size up<br/>too big or risky: stop"]
-    E["Fix test-first<br/>test, fix, verify, review"]
+  subgraph Agent["Agent: no GitHub token, one run per phase"]
+    D["Plan · big model<br/>too big or risky: stop"]
+    E["Code · coding model<br/>test, fix, verify, review"]
+    M["Docs · small model<br/>PR title and body"]
   end
-  A -- label event --> B --> C -- "issue.md (text only)" --> D -- small, clear --> E
-  E -- diff + PR text --> F -- "PR, factory:verify" --> G -- approve --> H
+  A -- label event --> B --> C -- "issue.md (text only)" --> D -- plan.md --> E -- "diff, evidence.md" --> M
+  M -- diff + PR text --> F -- "PR, factory:verify" --> G -- approve --> H
   F -- "stop, no diff, .github change" --> N
   G -. reject .-> N
   classDef human stroke:#d01e12,color:#d01e12
@@ -55,7 +56,9 @@ Labels move `factory:backlog` → `factory:in-progress` → `factory:verify`
    It reproduces the bug as a failing test, fixes it, runs the repo's own
    checks, and reviews its diff with the [merge-reviewer](plugins/agent-factory/agents/merge-reviewer.md).
    If the task is too big, too vague, or security-sensitive, it stops and
-   explains why.
+   explains why. This runs as three separate agent runs, **plan**, **code**
+   and **docs**, each of which can use its own model (see
+   [Different models per phase](#different-models-per-phase)).
 4. **Hand-off:** the agent never touches GitHub. It leaves its changes in the
    working tree and writes a PR title and description.
    [scripts/finish.sh](scripts/finish.sh) then commits, pushes
@@ -90,6 +93,31 @@ way, and none of them gets a GitHub token.
 
 Then label an issue `factory:backlog`. To switch agents later, change the
 variables; the workflow file stays the same.
+
+### Different models per phase
+
+Each issue is handled in three agent runs that hand work to each other through
+files in `.factory/`. Give each its own model with these optional variables,
+in the same format as `FACTORY_MODEL`. Any you leave unset uses
+`FACTORY_MODEL`. This works the same for every agent.
+
+| Variable | Phase | Does | Pick |
+|---|---|---|---|
+| `FACTORY_MODEL_BIG` | plan | Reads the issue, decides if it is small and clear enough, writes `plan.md` | A strong reasoning model |
+| `FACTORY_MODEL_CODE` | code | Failing test, fix, checks, merge-reviewer review | A good coding model |
+| `FACTORY_MODEL_SMALL` | docs | PR title and description from the plan, diff and evidence; changes no code | A small, cheap model |
+
+Examples:
+
+| Agent | `FACTORY_MODEL_BIG` | `FACTORY_MODEL_CODE` | `FACTORY_MODEL_SMALL` |
+|---|---|---|---|
+| `opencode` | `openrouter/z-ai/glm-5.4` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | `openrouter/qwen/qwen4-35b-a3b` |
+| `claude` | `opus` | `sonnet` | `haiku` |
+
+If the plan phase stops the issue, the code and docs phases do not run, so the
+expensive coding work never starts on an issue a human must handle. The PR
+footer, and the dashboard badge, name all three models when they differ.
+Three runs send more requests than one: mind the daily limit of free models.
 
 The template fetches this repo's `main` branch for the skill and scripts. Pin
 `ref:` to a tag or commit SHA once you rely on it, so an update here cannot
