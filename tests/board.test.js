@@ -19,7 +19,7 @@ const issue = (number, labels, state = 'open', title = 'Issue ' + number) => ({
   labels: labels.map((name) => ({ name })),
 });
 const pull = (n, body, extra = {}) => ({
-  head: { ref: 'factory/issue-' + n }, html_url: 'https://github.com/o/r/pull/' + (100 + n),
+  number: 100 + n, head: { ref: 'factory/issue-' + n, sha: 'sha' + n }, html_url: 'https://github.com/o/r/pull/' + (100 + n),
   state: 'open', merged_at: null, body, ...extra,
 });
 const footer = (agent, model) => `\n\n_agent-factory · agent: ${agent} · model: ${model}_\n`;
@@ -73,6 +73,8 @@ test('buildBoard places cards, links PRs and runs, skips non-factory items', () 
   assert.deepStrictEqual(col('backlog'), []);
   const c1 = b.columns.find((c) => c.key === 'verify').cards[0];
   assert.strictEqual(c1.pr.confidence, 'Medium');
+  assert.strictEqual(c1.pr.number, 101);
+  assert.strictEqual(c1.pr.sha, 'sha1', 'card carries the head commit to approve');
   assert.strictEqual(c1.agent, 'opencode');
   assert.strictEqual(c1.run.url, 'run-new', 'newest run wins');
   assert.strictEqual(b.columns.find((c) => c.key === 'done').cards[0].pr.state, 'merged');

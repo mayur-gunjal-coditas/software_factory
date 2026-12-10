@@ -208,10 +208,10 @@ It works without a token, but GitHub allows 60 calls an hour. Each load makes
 every minute. The page keeps the token in that browser tab only and sends it
 nowhere but `api.github.com`.
 
-**4. On your own machine.** [local/](local/README.md) runs the same dashboard
-with your token kept on a local server, plus a self-hosted
-[SuperPlane](https://github.com/superplanehq/superplane) canvas where a person
-approves each factory PR before it is merged.
+**4. On your own machine.** `node local/server.js` runs the same dashboard
+with your token kept on a local server, and adds **Approve & merge** and
+**Reject** buttons to each factory PR. It needs only Node. See
+[local/](local/README.md).
 
 ## Use it in your coding tool directly
 
@@ -255,7 +255,7 @@ it should refuse.
 | [.codex-plugin/](.codex-plugin/plugin.json), [.agents/plugins/](.agents/plugins/marketplace.json) | Codex plugin and marketplace |
 | [scripts/project-sync.sh](scripts/project-sync.sh) | Optional: moves the issue's card on a GitHub Projects board |
 | [docs/](docs/index.html) | The dashboard page, for GitHub Pages |
-| [local/](local/README.md) | The dashboard and SuperPlane approvals, run on your own machine |
+| [local/](local/README.md) | The dashboard on your own machine, with approve and reject |
 | [tests/finish.test.sh](tests/finish.test.sh) | Tests for `finish.sh`, run with `bash tests/finish.test.sh` |
 | [tests/board.test.js](tests/board.test.js) | Tests for the dashboard's logic, run with `node tests/board.test.js` |
 

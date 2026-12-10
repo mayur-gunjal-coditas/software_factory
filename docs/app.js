@@ -10,6 +10,7 @@
   // Set by local/server.js, which holds the token itself; null on GitHub Pages.
   const PROXY = window.AF_API || null;
   let timer = null;
+  let shownRepo = ''; // the repo the board on screen belongs to
 
   function el(tag, attrs, ...kids) {
     const n = document.createElement(tag);
@@ -62,6 +63,37 @@
     return el('span', { class: 'badge ' + cls, text: 'confidence: ' + c });
   }
 
+  // Only on the local server with a write token: approve (merge) or reject a factory PR in Verify.
+  function actions(c) {
+    if (!window.AF_ACTIONS || c.stage !== 'verify' || !c.pr || c.pr.state !== 'open') return null;
+    const go = async (kind, question, btns) => {
+      if (!confirm(question)) return;
+      btns.forEach((b) => (b.disabled = true));
+      setStatus(kind === 'approve' ? 'Merging…' : 'Rejecting…');
+      try {
+        const res = await fetch('/act/' + kind, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Agent-Factory': '1' },
+          body: JSON.stringify({ repo: shownRepo, issue: c.number, pr: c.pr.number, sha: c.pr.sha }),
+        });
+        const out = await res.json().catch(() => ({}));
+        if (res.ok) await load(); // refresh first so the result message stays on screen
+        setStatus(out.message || 'Server said ' + res.status, !res.ok);
+      } catch (e) {
+        setStatus(e.message, true);
+      }
+      btns.forEach((b) => (b.disabled = false));
+    };
+    const approve = el('button', { type: 'button', class: 'approve', text: 'Approve & merge' });
+    const reject = el('button', { type: 'button', class: 'reject', text: 'Reject' });
+    const btns = [approve, reject];
+    approve.addEventListener('click', () => go('approve',
+      `Merge PR #${c.pr.number} for issue #${c.number}?\nOnly the commit you see now (${(c.pr.sha || '').slice(0, 7)}) is merged.`, btns));
+    reject.addEventListener('click', () => go('reject',
+      `Reject PR #${c.pr.number}? It gets a comment and issue #${c.number} moves to Needs human.`, btns));
+    return el('div', { class: 'actions' }, approve, reject);
+  }
+
   function render(board) {
     const t = board.totals;
     $('totals').replaceChildren(
@@ -75,6 +107,7 @@
         el('div', { class: 'meta' },
           prBadge(c.pr), confBadge(c.pr && c.pr.confidence), runBadge(c.run),
           c.agent ? el('span', { class: 'badge', text: c.agent + (c.model ? ' · ' + c.model : '') }) : null),
+        actions(c),
       )) : [el('p', { class: 'empty', text: 'Nothing here' })]),
     )));
     $('agents').replaceChildren(board.agents.length ? el('table', {},
@@ -100,6 +133,7 @@
         api('/repos/' + repo + '/pulls?state=all&per_page=100', token),
         api('/repos/' + repo + '/actions/workflows/factory.yml/runs?per_page=50', token),
       ]);
+      shownRepo = repo;
       render(window.Board.buildBoard(issues.data, pulls.data, runs.data.workflow_runs || []));
       setStatus('Updated ' + new Date().toLocaleTimeString() +
         (runs.left !== null ? ' · ' + runs.left + ' API calls left' : ''));

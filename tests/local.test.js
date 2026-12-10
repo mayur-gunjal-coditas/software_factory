@@ -1,5 +1,5 @@
-// Tests local/server.js and local/superplane/import.js against fake GitHub and SuperPlane servers.
-// Run: node tests/local.test.js
+// Tests local/server.js against a fake GitHub: static files, the read proxy, and the
+// approve/reject actions with their guards. Run: node tests/local.test.js
 'use strict';
 const assert = require('assert');
 const http = require('http');
@@ -18,13 +18,13 @@ async function test(name, fn) {
   }
 }
 
-// A fake HTTP server that records requests and answers from a handler.
-function fake(handler) {
+// A fake GitHub that records requests and answers from a handler.
+function fakeGitHub(handler) {
   const seen = [];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d)).on('end', () => {
-      seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
+      seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: body ? JSON.parse(body) : null });
       const [status, json, headers] = handler(req.method, req.url, body);
       res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
       res.end(JSON.stringify(json));
@@ -34,38 +34,57 @@ function fake(handler) {
     r({ seen, server, url: 'http://127.0.0.1:' + server.address().port })));
 }
 
-function run(script, env) {
-  return new Promise((resolve) => {
-    const p = spawn(process.execPath, [path.join(root, script)], { env: { ...process.env, ...env } });
-    let out = '';
-    let err = '';
-    p.stdout.on('data', (d) => (out += d));
-    p.stderr.on('data', (d) => (err += d));
-    p.on('close', (code) => resolve({ code, out, err }));
-  });
-}
-
 function startServer(env) {
   return new Promise((resolve, reject) => {
     const p = spawn(process.execPath, [path.join(root, 'local/server.js')], { env: { ...process.env, PORT: '0', ...env } });
     p.stdout.on('data', (d) => {
       const m = /http:\/\/[\d.]+:(\d+)\//.exec(String(d));
-      if (m) resolve({ p, url: 'http://127.0.0.1:' + m[1] });
+      if (m) resolve({ p, port: Number(m[1]), url: 'http://127.0.0.1:' + m[1] });
     });
     p.on('error', reject);
   });
 }
 
+// Raw POST so a test can set Host and Origin, which fetch does not allow.
+function post(port, route, body, headers) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(body);
+    const req = http.request({ host: '127.0.0.1', port, path: route, method: 'POST', headers: {
+      'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data),
+      Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}`, 'X-Agent-Factory': '1', ...headers,
+    } }, (res) => {
+      let out = '';
+      res.on('data', (d) => (out += d)).on('end', () => resolve({ status: res.statusCode, body: JSON.parse(out || '{}') }));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+const SHA = 'a'.repeat(40);
+const pr = { number: 101, state: 'open', merged_at: null, head: { ref: 'factory/issue-1', sha: SHA } };
+
 (async () => {
-  console.log('local/server.js');
-  const gh = await fake((method, url) => [200, url.includes('/issues') ? [{ number: 1 }] : [], { 'X-RateLimit-Remaining': '4999' }]);
+  const gh = await fakeGitHub((method, url) => {
+    if (method === 'GET' && url === '/repos/o/r/pulls/101') return [200, pr];
+    if (method === 'GET' && url === '/repos/o/r/pulls/7') return [200, { ...pr, number: 7, head: { ref: 'feature/x', sha: SHA } }];
+    if (method === 'PUT' && url === '/repos/o/r/pulls/101/merge') return [200, { merged: true }];
+    if (method === 'GET') return [200, url.includes('/issues') ? [{ number: 1 }] : [], { 'X-RateLimit-Remaining': '4999' }];
+    return [200, {}];
+  });
   const srv = await startServer({ GITHUB_TOKEN: 't0k', GITHUB_API: gh.url });
   const get = (p, opts) => fetch(srv.url + p, opts);
+  const since = () => { const n = gh.seen.length; return () => gh.seen.slice(n); };
+  const ok = { repo: 'o/r', issue: 1, pr: 101, sha: SHA };
+
+  console.log('local/server.js: pages and reads');
 
   await test('serves the page and the fixed script list', async () => {
     assert.match(await (await get('/')).text(), /agent-factory board/);
     assert.strictEqual((await get('/board.js')).status, 200);
-    assert.match(await (await get('/config.js')).text(), /AF_API = '\/gh'/);
+    const cfg = await (await get('/config.js')).text();
+    assert.match(cfg, /AF_API = '\/gh'/);
+    assert.match(cfg, /AF_ACTIONS = true/);
   });
 
   await test('nothing outside the file list is served', async () => {
@@ -84,64 +103,83 @@ function startServer(env) {
     assert.strictEqual(last.url, '/repos/o/r/issues?state=all&per_page=100');
   });
 
-  await test('the token cannot be spent on other GitHub paths or methods', async () => {
-    const before = gh.seen.length;
+  await test('the token cannot be spent on other GitHub reads or methods', async () => {
+    const calls = since();
     for (const p of ['/gh/user', '/gh/repos/o/r/collaborators', '/gh/repos/o/r/actions/workflows/other.yml/runs', '/gh/repos/o/r/issues/1']) {
       assert.strictEqual((await get(p)).status, 404, p);
     }
     assert.strictEqual((await get('/gh/repos/o/r/issues', { method: 'POST' })).status, 405);
-    assert.strictEqual(gh.seen.length, before, 'no request reached GitHub');
+    assert.deepStrictEqual(calls(), [], 'nothing reached GitHub');
+  });
+
+  console.log('local/server.js: approve and reject');
+
+  await test('approve squash-merges the factory PR, pinned to the reviewed commit', async () => {
+    const calls = since();
+    const r = await post(srv.port, '/act/approve', ok);
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    const merge = calls().find((c) => c.method === 'PUT');
+    assert.strictEqual(merge.url, '/repos/o/r/pulls/101/merge');
+    assert.deepStrictEqual(merge.body, { merge_method: 'squash', sha: SHA });
+    assert.strictEqual(merge.auth, 'Bearer t0k');
+  });
+
+  await test('approve refuses when the PR moved after it was reviewed', async () => {
+    const calls = since();
+    const r = await post(srv.port, '/act/approve', { ...ok, sha: 'b'.repeat(40) });
+    assert.strictEqual(r.status, 409);
+    assert.ok(!calls().some((c) => c.method === 'PUT'), 'no merge');
+  });
+
+  await test('actions only touch the factory PR for that issue', async () => {
+    const calls = since();
+    const r = await post(srv.port, '/act/approve', { ...ok, pr: 7 });
+    assert.strictEqual(r.status, 400);
+    assert.ok(!calls().some((c) => c.method !== 'GET'), 'no write');
+  });
+
+  await test('other websites cannot trigger an action', async () => {
+    const calls = since();
+    const attempts = [
+      { Origin: 'https://evil.example' },                 // cross-site form or fetch
+      { Host: 'evil.example:80' },                        // DNS rebinding
+      { 'X-Agent-Factory': '' },                          // simple request without the custom header
+    ];
+    for (const h of attempts) {
+      assert.strictEqual((await post(srv.port, '/act/approve', ok, h)).status, 403, JSON.stringify(h));
+    }
+    assert.deepStrictEqual(calls(), [], 'nothing reached GitHub');
+  });
+
+  await test('bad input is refused before GitHub is called', async () => {
+    const calls = since();
+    for (const b of [{ ...ok, repo: 'o/r/../x' }, { ...ok, issue: '1' }, { ...ok, pr: -1 }, { ...ok, sha: 'abc' }]) {
+      assert.strictEqual((await post(srv.port, '/act/approve', b)).status, 400, JSON.stringify(b));
+    }
+    assert.ok(!calls().some((c) => c.method !== 'GET'), 'no write');
+  });
+
+  await test('reject comments on the PR and moves the issue to Needs human', async () => {
+    const calls = since();
+    const r = await post(srv.port, '/act/reject', { repo: 'o/r', issue: 1, pr: 101 });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    const writes = calls().filter((c) => c.method !== 'GET').map((c) => c.method + ' ' + c.url);
+    assert.deepStrictEqual(writes, [
+      'POST /repos/o/r/issues/101/comments',
+      'DELETE /repos/o/r/issues/1/labels/factory%3Averify',
+      'POST /repos/o/r/issues/1/labels',
+    ]);
+    assert.deepStrictEqual(calls().pop().body, { labels: ['factory:needs-human'] });
   });
   srv.p.kill();
+
+  await test('without a token the page is read-only', async () => {
+    const ro = await startServer({ GITHUB_TOKEN: '', GITHUB_API: gh.url });
+    assert.match(await (await fetch(ro.url + '/config.js')).text(), /AF_ACTIONS = false/);
+    assert.strictEqual((await post(ro.port, '/act/approve', ok)).status, 400);
+    ro.p.kill();
+  });
   gh.server.close();
-
-  console.log('local/superplane/import.js');
-  const sp = await fake((method, url) => {
-    if (url === '/api/v1/me') return [200, { user: { organizationId: 'org1' } }];
-    if (url === '/api/v1/organizations/org1/integrations') {
-      return [200, { integrations: [
-        { metadata: { id: 'int-1', name: 'my "gh"', integrationName: 'github' } },
-        { metadata: { id: 'int-2', name: 'chat', integrationName: 'slack' } },
-      ] }];
-    }
-    if (method === 'POST' && url === '/api/v1/canvases') return [200, { canvas: { metadata: { id: 'c1' } } }];
-    return [200, {}];
-  });
-
-  await test('creates, stages and commits the canvas with values filled in', async () => {
-    const r = await run('local/superplane/import.js', { SUPERPLANE_URL: sp.url, SUPERPLANE_TOKEN: 'sp-tok', FACTORY_REPO: 'o/r' });
-    assert.strictEqual(r.code, 0, r.err);
-    assert.deepStrictEqual(sp.seen.map((s) => s.method + ' ' + s.url), [
-      'GET /api/v1/me',
-      'GET /api/v1/organizations/org1/integrations',
-      'POST /api/v1/canvases',
-      'PUT /api/v1/canvases/c1/staging',
-      'POST /api/v1/canvases/c1/staging/commit',
-    ]);
-    assert.ok(sp.seen.every((s) => s.auth === 'Bearer sp-tok'));
-    const op = JSON.parse(sp.seen[3].body).operations[0];
-    assert.strictEqual(op.path, 'canvas.yaml');
-    const yaml = Buffer.from(op.content, 'base64').toString();
-    assert.ok(!/__[A-Z_]+__/.test(yaml), 'no placeholders left');
-    assert.match(yaml, /repository: "o\/r"/);
-    assert.match(yaml, /id: "int-1"/);
-    assert.match(yaml, /name: "my \\"gh\\""/, 'names are quoted safely');
-  });
-
-  await test('refuses a bad repo before calling SuperPlane', async () => {
-    const before = sp.seen.length;
-    const r = await run('local/superplane/import.js', { SUPERPLANE_URL: sp.url, SUPERPLANE_TOKEN: 'x', FACTORY_REPO: 'o/r\nx: 1' });
-    assert.strictEqual(r.code, 1);
-    assert.match(r.err, /FACTORY_REPO/);
-    assert.strictEqual(sp.seen.length, before);
-  });
-
-  await test('stops when the named GitHub connection does not exist', async () => {
-    const r = await run('local/superplane/import.js', { SUPERPLANE_URL: sp.url, SUPERPLANE_TOKEN: 'x', FACTORY_REPO: 'o/r', SUPERPLANE_INTEGRATION: 'nope' });
-    assert.strictEqual(r.code, 1);
-    assert.match(r.err, /no GitHub connection/);
-  });
-  sp.server.close();
 
   if (fails) {
     console.log(fails + ' failed');

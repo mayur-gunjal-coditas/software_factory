@@ -64,6 +64,8 @@
         pr: pr
           ? {
               url: pr.html_url,
+              number: pr.number,
+              sha: pr.head && pr.head.sha, // the commit a person approves; the merge is pinned to it
               state: pr.merged_at ? 'merged' : pr.state,
               confidence: parseConfidence(pr.body),
             }
