@@ -1,6 +1,12 @@
 agent-factory includes code and patterns adapted from ECC
 (https://github.com/affaan-m/ECC), used under the MIT License below.
 
+Adapted files:
+- plugins/agent-factory/skills/fix-defect/SKILL.md, from ECC's
+  skills/orch-fix-defect, skills/orch-pipeline and skills/verification-loop
+- plugins/agent-factory/agents/merge-reviewer.md, from ECC's
+  agents/code-reviewer.md
+
 ----------------------------------------------------------------------
 
 MIT License

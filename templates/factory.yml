@@ -1,0 +1,71 @@
+# agent-factory: copy to .github/workflows/factory.yml in your repo.
+# Label an issue "factory:backlog" and the factory tries to open a tested PR for it.
+# Needs: repo secret ANTHROPIC_API_KEY, and the Claude GitHub App installed on the repo.
+name: agent-factory
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write       # push the factory/issue-<N> branch
+  pull-requests: write  # open the PR
+  issues: write         # move labels, comment on stop
+  id-token: write       # lets claude-code-action get its GitHub App token
+
+# One run per issue at a time; a second label event waits instead of racing.
+concurrency:
+  group: agent-factory-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  fix-defect:
+    if: github.event.label.name == 'factory:backlog'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - name: Claim the issue
+        run: |
+          gh label create factory:in-progress -R "$GITHUB_REPOSITORY" --color FBCA04 --force
+          gh label create factory:verify -R "$GITHUB_REPOSITORY" --color 0E8A16 --force
+          gh label create factory:needs-human -R "$GITHUB_REPOSITORY" --color D93F0B --force
+          gh issue edit "$ISSUE" -R "$GITHUB_REPOSITORY" --remove-label factory:backlog --add-label factory:in-progress
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Adjust these two steps to your stack.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run the factory
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          plugin_marketplaces: https://github.com/mayur-gunjal-coditas/software_factory.git
+          plugins: agent-factory@agent-factory
+          prompt: |
+            Use the agent-factory fix-defect skill to fix issue #${{ github.event.issue.number }}
+            in ${{ github.repository }}. Work on branch factory/issue-${{ github.event.issue.number }}.
+          claude_args: |
+            --max-turns 80
+            --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git switch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr create:*),Bash(npm:*),Bash(npx:*),Bash(node:*)"
+
+      # Decided here, not by the agent: a PR on the expected branch means verify.
+      - name: Move to verify, or hand to a human
+        if: always()
+        run: |
+          pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "factory/issue-$ISSUE" --state open --json url --jq '.[0].url // empty')
+          if [ -n "$pr" ]; then
+            gh issue edit "$ISSUE" -R "$GITHUB_REPOSITORY" --remove-label factory:in-progress --add-label factory:verify
+          else
+            gh issue edit "$ISSUE" -R "$GITHUB_REPOSITORY" --remove-label factory:in-progress --add-label factory:needs-human
+            gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "agent-factory did not open a PR for this issue. Run log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi

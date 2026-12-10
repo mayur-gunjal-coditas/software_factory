@@ -1,0 +1,20 @@
+{
+  "name": "agent-factory",
+  "owner": {
+    "name": "mayur-gunjal-coditas"
+  },
+  "metadata": {
+    "description": "A software factory plugin: labelled GitHub issue in, verified pull request out, human merges."
+  },
+  "plugins": [
+    {
+      "name": "agent-factory",
+      "source": "./plugins/agent-factory",
+      "description": "Turns a GitHub issue labelled factory:backlog into a tested, reviewed pull request. Never merges.",
+      "version": "0.1.0",
+      "repository": "https://github.com/mayur-gunjal-coditas/software_factory",
+      "category": "workflow",
+      "keywords": ["software-factory", "github-actions", "tdd", "code-review", "automation"]
+    }
+  ]
+}
