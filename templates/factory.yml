@@ -13,6 +13,8 @@
 #   FACTORY_MODEL_BIG    plan: read the issue, size check, write the plan (a strong reasoning model)
 #   FACTORY_MODEL_CODE   code: failing test, fix, checks, review
 #   FACTORY_MODEL_SMALL  docs: PR title and body (a small, cheap model)
+#   FACTORY_TEST_CMD  the test command the workflow reruns itself after the agent, default `npm test`.
+#                   If it fails, no PR is opened and the issue goes to factory:needs-human.
 #   FACTORY_RUNNER  runner label, default ubuntu-latest; e.g. self-hosted for your own GPU machine
 #   FACTORY_PROJECT optional: a GitHub Projects board number; cards then follow each issue's stage.
 #                   Also needs the secret FACTORY_PROJECT_TOKEN (classic token with the project scope).
@@ -150,7 +152,7 @@ jobs:
             claude -p "Use the fix-defect skill from the agent-factory plugin to fix GitHub issue #$ISSUE. The issue text is in .factory/issue.md. For the review step, use the merge-reviewer subagent. Run only the $1 phase." \
               --plugin-dir .factory/kit/plugins/agent-factory \
               --permission-mode dontAsk \
-              --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(npm:*),Bash(npx:*),Bash(node:*)" \
+              --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git stash:*),Bash(npm:*),Bash(npx:*),Bash(node:*)" \
               --max-turns 80 --no-session-persistence \
               ${2:+--model "$2"}
             echo "::endgroup::"
@@ -209,6 +211,24 @@ jobs:
             echo "::endgroup::"
           }
           phase plan "$MODEL_PLAN"; phase code "$MODEL_CODE"; phase docs "$MODEL_DOCS"
+
+      # Don't trust the agent's own report: rerun the tests here. Runs only when the agent produced
+      # a result; a failure becomes stop.md, so finish.sh hands the issue to a human instead.
+      - name: Rerun the tests independently
+        if: hashFiles('.factory/stop.md') == '' && hashFiles('.factory/pr-title.txt') != ''
+        timeout-minutes: 15
+        env:
+          TEST_CMD: ${{ vars.FACTORY_TEST_CMD || 'npm test' }}
+        run: |
+          if bash -c "$TEST_CMD" > .factory/test.log 2>&1; then
+            echo "\`$TEST_CMD\` passed"
+          else
+            {
+              echo "The agent reported a fix, but \`$TEST_CMD\` fails when the workflow runs it, so no pull request was opened. Last lines:"
+              echo '```'; tail -n 30 .factory/test.log; echo '```'
+            } > .factory/stop.md
+            cat .factory/stop.md
+          fi
 
       - name: Open the PR, or hand the issue to a human
         if: always()

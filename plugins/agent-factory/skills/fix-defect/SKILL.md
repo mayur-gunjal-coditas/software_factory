@@ -7,7 +7,11 @@ description: Fix one GitHub issue end to end without a human in the loop until t
 
 Headless bug-fix procedure for the agent-factory GitHub Actions workflow.
 Adapted from ECC's `orch-fix-defect`, `orch-pipeline` and `verification-loop`
-skills (MIT, see NOTICE). ECC's two interactive gates are replaced by one:
+skills, with the root-cause, revert-check, three-attempt, ruling and
+review-checking rules adapted from obra/superpowers' `systematic-debugging`,
+`verification-before-completion`, `executing-plans` and
+`receiving-code-review` skills (both MIT, see NOTICE). ECC's two interactive
+gates are replaced by one:
 the pull request, which a human reviews and merges.
 
 ## When to Use
@@ -33,13 +37,15 @@ model. When the prompt names a phase, do **only** that phase:
 | `docs` | 7 Hand off | `.factory/pr-title.txt`, `.factory/pr-body.md` |
 
 - **plan:** change no code. Write `.factory/plan.md` with: the defect in one
-  sentence (input, expected, actual), the files and functions involved, the
-  regression test to add and where, and the fix approach. The next run sees
-  only this file and the issue, so put everything it needs here.
-- **code:** start from `.factory/plan.md`; you may correct it if the code
-  proves it wrong. Do not write the PR files. Write `.factory/evidence.md`:
-  the regression test path, each check command with pass or fail, and the
-  merge-reviewer score with its per-dimension table.
+  sentence (input, expected, actual), the **root-cause hypothesis** from step
+  1 with its file:line evidence, the regression test to add and where, and the
+  fix approach. The next run sees only this file and the issue, so put
+  everything it needs here.
+- **code:** start from `.factory/plan.md`. Do not write the PR files. Write
+  `.factory/evidence.md`: whether the hypothesis held (or what the real root
+  cause was), the regression test path, the revert check result, each check
+  command with pass or fail, the merge-reviewer score with its per-dimension
+  table, and every [ruling](#rulings) you made.
 - **docs:** change no code. Build the PR text from `.factory/issue.md`,
   `.factory/plan.md`, `.factory/evidence.md` and `git diff`. Copy the evidence
   as given, never invent a result.
@@ -57,6 +63,12 @@ With no phase named, run all steps in one go.
 - Read the repo's `CLAUDE.md` or `AGENTS.md` for build, test and lint commands
   and conventions. Follow them.
 - Restate the defect in one sentence: input, expected result, actual result.
+- **Find the root cause before any fix.** Trace the failing value back to
+  where it goes wrong. Check recent changes to that code (`git log -p` on the
+  files involved). Find similar code in the repo that works and list how it
+  differs. Then state **one** hypothesis: "X is the root cause because Y",
+  citing file:line. If you cannot form one from the code, the issue is too
+  vague: stop.
 
 ### 2. Size check
 
@@ -75,7 +87,9 @@ Stop if any of these is true. A human should handle it.
 - Write **one new test** that fails because of this bug, next to the existing
   tests for that code and in the same style.
 - Run only that test file and confirm it fails **for the reason in the
-  issue**. A test that fails for another reason does not count.
+  issue**. A test that fails for another reason does not count. If it fails
+  in a way your hypothesis did not predict, the hypothesis is wrong: go back
+  to step 1's root-cause check before changing code.
 - If you cannot make it fail after a focused attempt, stop: the bug is not
   reproduced.
 
@@ -83,7 +97,11 @@ Stop if any of these is true. A human should handle it.
 
 - Make the smallest change that fixes the root cause in shared code, not at
   one call site. Grep every caller of any function you change.
-- Run the new test until it passes.
+- Change one thing at a time, then run the new test. If a fix attempt does
+  not make it pass, undo it and form a new hypothesis; do not stack fixes.
+- **After 3 failed fix attempts, stop.** Repeated failures mean the
+  hypothesis or the design is wrong, which a human should decide. Say in
+  `stop.md` what you tried and what each attempt showed.
 - Do not change existing tests to make them pass, unless the issue proves the
   old expectation was wrong. If so, say so in the PR.
 
@@ -96,7 +114,16 @@ fix in 3 attempts:
 2. Lint and type check, if the repo has them.
 3. The widest test scope that finishes in about 10 minutes.
 
-Record each command and its pass or fail result for the PR body.
+Then the **revert check**, which proves the new test really tests the bug:
+stash only the source changes, keeping the new test
+(`git stash push -- <source files>`), run the new test and confirm it
+**fails**, then `git stash pop` and confirm it passes again. If it passes
+without the fix, it does not test the bug: go back to step 3.
+
+Record each command and its pass or fail result for the PR body. Every result
+must come from a run **after your last code change**; rerun anything older.
+The workflow reruns the tests itself before opening the PR, so a result you
+did not see will be caught.
 
 ### 6. Review
 
@@ -105,7 +132,10 @@ Record each command and its pass or fail result for the PR body.
   kit as this skill (the workflow prompt gives its path) and do the review
   yourself as a separate pass: re-read the diff fresh, as if someone else
   wrote it.
-- Fix every CRITICAL and HIGH finding, then re-run step 5's checks.
+- Check each CRITICAL and HIGH finding against the code before acting on it:
+  reviewers are sometimes wrong. Fix the ones that hold up. For one that does
+  not, change nothing and record a [ruling](#rulings) saying why. Then re-run
+  step 5's checks.
 - If a CRITICAL finding remains, stop.
 
 ### 7. Hand off the change
@@ -125,10 +155,17 @@ coding tool needs GitHub access.
   ## Fix
   <what changed and why it is the root cause>
 
+  ## Root cause
+  <the confirmed cause, file:line, and whether the plan's hypothesis held>
+
   ## Evidence
   - Regression test: <path> (failed before, passes now)
+  - Revert check: fails without the fix
   - <command>: pass
   - <command>: pass
+
+  ## Rulings
+  - <what> — <why> — <cost if wrong>   (or "None")
 
   ## Merge confidence
   <score and per-dimension table from merge-reviewer>
@@ -141,6 +178,15 @@ yourself. Create branch `factory/issue-<N>`, make one commit with the title
 above, push it (never force-push), and run
 `gh pr create --title "<title>" --body-file <file>` with `Fixes #<N>` as the
 first line of the body.
+
+## Rulings
+
+When you make a decision a reviewer might question and nobody is there to ask
+(picking between two plausible causes, rejecting a review finding, leaving a
+nearby bug alone), keep going and record it as one line:
+`Ruling: <what> — <why> — <cost if wrong>`. Rulings go in `evidence.md` and the
+PR body, so the human reviewer sees every judgment call. A ruling is not
+permission to break a Hard Rule or skip a stop condition.
 
 ## Stopping
 

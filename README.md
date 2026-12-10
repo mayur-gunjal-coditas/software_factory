@@ -53,14 +53,20 @@ Labels move `factory:backlog` → `factory:in-progress` → `factory:verify`
 2. **Claim:** the workflow moves the issue to `factory:in-progress` and saves
    its text to `.factory/issue.md`.
 3. **Fix:** the agent follows the [fix-defect skill](plugins/agent-factory/skills/fix-defect/SKILL.md).
-   It reproduces the bug as a failing test, fixes it, runs the repo's own
-   checks, and reviews its diff with the [merge-reviewer](plugins/agent-factory/agents/merge-reviewer.md).
+   It names the root cause before changing code, reproduces the bug as a
+   failing test, fixes it, and proves the test catches the bug by stashing the
+   fix and watching the test fail. It runs the repo's own checks and reviews
+   its diff with the [merge-reviewer](plugins/agent-factory/agents/merge-reviewer.md).
+   After 3 failed fix attempts it stops. Judgment calls made without a human
+   are listed as rulings in the PR.
    If the task is too big, too vague, or security-sensitive, it stops and
    explains why. This runs as three separate agent runs, **plan**, **code**
    and **docs**, each of which can use its own model (see
    [Different models per phase](#different-models-per-phase)).
 4. **Hand-off:** the agent never touches GitHub. It leaves its changes in the
-   working tree and writes a PR title and description.
+   working tree and writes a PR title and description. The workflow then
+   reruns the tests itself (`FACTORY_TEST_CMD`) instead of trusting the
+   agent's report; if they fail, no PR is opened.
    [scripts/finish.sh](scripts/finish.sh) then commits, pushes
    `factory/issue-<N>`, opens the PR, and moves the issue to `factory:verify`.
    If there is no usable result, or the change touches `.github/`, it moves
@@ -87,6 +93,8 @@ way, and none of them gets a GitHub token.
 
    Optional: `FACTORY_RUNNER` sets the runner label (default
    `ubuntu-latest`), for example `self-hosted` for your own GPU machine.
+   `FACTORY_TEST_CMD` is the test command the workflow reruns itself after the
+   agent (default `npm test`).
 3. Protect your default branch so only reviewed PRs can be merged.
 4. Make sure your `CLAUDE.md` or `AGENTS.md` lists your test and lint
    commands. The agent reads them.
