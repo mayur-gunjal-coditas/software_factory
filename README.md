@@ -100,6 +100,43 @@ the same issue and compare the PRs.
 | `openrouter/z-ai/glm-5.4` | $1.40 / $4.40 | Large; try when cheaper models fail |
 | `openrouter/moonshotai/kimi-k3.1-pro` | $0.25 / $8.10 | Large; output-heavy runs get expensive |
 
+### Free models
+
+Free models work with the same template: only `FACTORY_MODEL` changes. Every
+hosted option still needs an API key, which is how the provider identifies
+you; a free key needs no payment details.
+
+| Option | Key | Limits | Use with the factory |
+|---|---|---|---|
+| OpenRouter `:free` models | Free OpenRouter account key, as `OPENROUTER_API_KEY` | 20 requests a minute; 50 a day, or 1,000 a day once you have bought $10 of credits at any time | Works as is |
+| OpenCode Zen free models, e.g. `opencode/deepseek-v4.1-flash-free` | OpenCode account, signed in with `/connect` | Mostly not published; offered for a limited time | Unverified in CI: the sign-in is interactive |
+| Your own model, see [option 2](#2-your-own-gpu-server) | None | Your hardware | Works, with a self-hosted runner |
+
+GitHub Models, which once gave free access with the built-in GitHub token, was
+retired on 30 July 2026.
+
+Free open-weight models on OpenRouter with tool calling, as listed on
+2026-12-10:
+
+| `FACTORY_MODEL` |
+|---|
+| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` |
+| `openrouter/nvidia/nemotron-3.5-super-vl:free` |
+| `openrouter/google/gemma-4-31b-it:free` |
+| `openrouter/google/gemma-4-26b-a4b-it:free` |
+
+**Mind the daily limit.** An agent sends one request per step (reading files,
+running tests, editing, reviewing), so one issue can take dozens of requests.
+At 50 a day, a run may stop partway; the issue then moves to
+`factory:needs-human`. Buying $10 of OpenRouter credits once raises free
+models to 1,000 requests a day, or a cheap paid model such as
+`deepseek-v4.1-flash` costs about a cent or two per run with no daily cap.
+
+**Mind the data policy.** Some free models log prompts or may use them for
+training; for example, NVIDIA's free Nemotron models are offered as a trial
+and may use your data. Fine for public code. For private code, check the
+model's policy, or run your own model.
+
 ### 2. Your own GPU server
 
 Run the model with vLLM, Ollama or LM Studio on your own machine, and register
