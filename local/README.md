@@ -5,7 +5,7 @@ Two parts. Use either one or both.
 | Part | What you get | Needs |
 |---|---|---|
 | [Dashboard](#1-dashboard) | The factory board, refreshed every minute, with your GitHub token kept on the server | Node 18+ |
-| [SuperPlane approvals](#2-superplane-approvals) | A canvas where a person approves each factory PR, and SuperPlane then merges it | Docker, [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) |
+| [SuperPlane approvals](#2-superplane-approvals) | A canvas where a person approves each factory PR, and SuperPlane then merges it | Podman or Docker, [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) |
 
 The factory still runs in GitHub Actions. These run beside it.
 
@@ -47,7 +47,33 @@ This was written against SuperPlane **v1.1.1**.
 
 ### Install SuperPlane
 
-Windows needs Docker Desktop with WSL 2. Run these in a WSL terminal.
+**With Podman Desktop** (Windows or macOS). Start your Podman machine, then
+run this. On Windows, use Git Bash.
+
+```bash
+bash local/superplane/podman-install.sh
+```
+
+The script works inside the Podman machine. It installs `openssl` and Docker
+Compose v2 there if they're missing, downloads SuperPlane's release bundle to
+`/opt/superplane`, and runs SuperPlane's own installer. The first run
+downloads about 3 GB of images. Ports 80 and 443 are published on
+`127.0.0.1` only. Tested with Podman 5.5 on Windows.
+
+In the commands below, Podman users replace `docker compose` with:
+
+```bash
+podman machine ssh 'cd /opt/superplane && DOCKER_HOST=unix:///run/podman/podman.sock docker-compose <command>'
+```
+
+and edit the settings file with
+`podman machine ssh 'vi /opt/superplane/superplane.env'`.
+
+On Windows, `podman machine ssh` run from Git Bash leaves a file named `NUL`
+in the current folder. It only holds the machine's public SSH key, so you can
+delete it.
+
+**With Docker** (on Windows, Docker Desktop with WSL 2; run these in a WSL terminal):
 
 ```bash
 curl -fsSLO https://github.com/superplanehq/superplane/releases/download/v1.1.1/superplane-single-host.tar.gz
@@ -55,8 +81,9 @@ tar xzf superplane-single-host.tar.gz && cd superplane
 SUPERPLANE_DOMAIN=localhost ./install.sh
 ```
 
-Open <https://localhost>. The certificate is local, so your browser warns
-once. Create your account.
+Open <https://localhost>. Caddy signs it with its own local certificate, so
+your browser warns you. Choose *Advanced → Proceed to localhost*, then create
+your account.
 
 ### Let GitHub reach it
 
@@ -85,11 +112,18 @@ In SuperPlane:
 
 ### Import the canvas
 
-The import script must trust SuperPlane's local certificate. Copy it once,
-from `superplane/`:
+The import script must trust SuperPlane's local certificate. Copy it once.
+
+With Docker, from `superplane/`:
 
 ```bash
 docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt
+```
+
+With Podman, from anywhere:
+
+```bash
+podman machine ssh 'podman exec superplane-caddy-1 cat /data/caddy/pki/authorities/local/root.crt' > caddy-root.crt
 ```
 
 Then, from this repo:
