@@ -263,7 +263,10 @@ function actions(r, a) {
   if (a.pr) return box('ok', h('p', {}, h('b', {}, 'Pull request ready for your review. ')), h('a', { href: a.pr, target: '_blank', rel: 'noopener' }, a.pr));
   if (a.label === 'Rejected') return box('', h('p', {}, 'You rejected the plan, so nothing was built.'));
   if (a.handed) return box('bad', h('p', {}, h('b', {}, 'Handed back to you, no pull request:')), h('pre', { class: 'out' }, a.stopText));
-  if (a.outcome === 'failed') return box('bad', h('p', {}, 'The run stopped with an error. The last lines of the log say why.'));
+  if (a.outcome === 'failed') {
+    const why = ((r.log || r.tail || '').match(/^factory: (?!usage ).*$/gm) || []).pop();
+    return box('bad', h('p', {}, h('b', {}, 'The run stopped with an error. ')), why ? h('pre', { class: 'out' }, why.slice(9)) : h('p', {}, 'The last lines of the log say why.'));
+  }
   return null;
 }
 
@@ -412,12 +415,12 @@ function runView(id) {
       if (r.running) detail = id; else detail = null;
       const a = analyze(r);
       const log = h('pre', { class: 'log' }, r.log);
-      box.replaceChildren(
+      box.replaceChildren(...[
         h('div', { class: 'card' }, h('div', { class: 'runhead' },
           h('div', {}, h('h2', {}, titleOf(r)), h('div', { class: 'sub' }, r.project, ' · started ', ago(r.started), a.kind ? ' · ' + a.kind : '', a.phases.length ? ' · ' + a.phases.join(' → ') : '')),
           statusPill(a)), actions(r, a), r.type === 'run' ? stageCards(a) : null),
         findingsCard(a), usageCard(a),
-        h('div', { class: 'card' }, h('h2', {}, 'Full log'), log));
+        h('div', { class: 'card' }, h('h2', {}, 'Full log'), log)].filter(Boolean));
       log.scrollTop = log.scrollHeight;
     } catch (e) { box.replaceChildren(h('div', { class: 'empty' }, e.message)); }
   };

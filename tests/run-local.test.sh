@@ -162,6 +162,11 @@ bash "$runlocal" --plan missing.md > /dev/null 2>&1 && status=0 || status=$?
 check "--plan with a missing file -> clear error" '[ "$status" != 0 ]'
 
 new_repo
+FACTORY_INSTALL_CMD='echo pip-error; exit 3' bash "$runlocal" 5 > "$t/out" 2>&1 && status=0 || status=$?
+check "install command fails -> one clear line naming it, no agent run, nothing pushed" \
+  '[ "$status" != 0 ] && grep -q "factory: the install command failed: echo pip-error" "$t/out" && [ ! -s "$AGENT_LOG" ] && ! pushed'
+
+new_repo
 STUB_REVIEWS="1 0" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
 check "review finds a HIGH -> back to the builder once, then PR with the review in its body" \
   '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "plan code review code review docs " ] && pushed &&

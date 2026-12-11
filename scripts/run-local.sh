@@ -126,7 +126,10 @@ fresh() { # a clean worktree of the base commit; leaves the shell inside it
   trees+=("$work/$1")
   cd "$work/$1"
 }
-install() { if [ -n "$INSTALL_CMD" ]; then bash -c "$INSTALL_CMD"; fi; }
+install() {
+  [ -z "$INSTALL_CMD" ] || bash -c "$INSTALL_CMD" ||
+    die "the install command failed: $INSTALL_CMD (its output above says why). Fix it in Settings or with factory init"
+}
 
 kind=bug; ref_line=""; prefix=""; work_item=""; report_src=none
 case "$src" in
