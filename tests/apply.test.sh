@@ -30,12 +30,13 @@ echo "package.sh + apply.sh"
 setup
 echo two > app.txt; rm old.txt; echo new > new.txt; printf '\x00\x01\x02' > bin.dat
 echo "fix: two" > .factory/pr-title.txt; echo body > .factory/pr-body.md; echo secret > .factory/issue.md
+echo plan > .factory/plan.md
 bash "$package" "$pkg" "$base"
 cd "$t/clean"; bash "$apply" "$pkg"
 check "round trip -> changed, deleted, new and binary files rebuilt" \
   '[ "$(cat app.txt)" = two ] && [ ! -e old.txt ] && [ "$(cat new.txt)" = new ] && cmp -s bin.dat "$t/agent/bin.dat"'
 check "round trip -> hand-off files copied, other .factory/ files not" \
-  '[ "$(cat .factory/pr-title.txt)" = "fix: two" ] && [ ! -e .factory/issue.md ] && ! grep -q secret "$pkg/change.patch"'
+  '[ "$(cat .factory/pr-title.txt)" = "fix: two" ] && [ "$(cat .factory/plan.md)" = plan ] && [ ! -e .factory/issue.md ] && ! grep -q secret "$pkg/change.patch"'
 check "round trip -> .factory/ excluded from git" '! git status --porcelain | grep -q factory'
 
 setup

@@ -10,7 +10,7 @@ in="$1"
 mkdir -p .factory
 # .factory/ holds the hand-off files; it must never be committed.
 grep -qxF '.factory/' .git/info/exclude 2>/dev/null || echo '.factory/' >> .git/info/exclude
-for f in stop.md pr-title.txt pr-body.md; do
+for f in stop.md plan.md pr-title.txt pr-body.md; do
   # Regular files only: a symlink could point anywhere on this machine.
   if [ -f "$in/$f" ] && [ ! -L "$in/$f" ]; then cp "$in/$f" ".factory/$f"; fi
 done

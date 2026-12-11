@@ -8,7 +8,7 @@ set -euo pipefail
 out="$1"
 base="${2:-HEAD}"
 mkdir -p "$out"
-for f in stop.md pr-title.txt pr-body.md; do
+for f in stop.md plan.md pr-title.txt pr-body.md; do
   if [ -f ".factory/$f" ]; then cp ".factory/$f" "$out/$f"; fi
 done
 # Diff against the checkout commit, so changes the agent committed are included too.

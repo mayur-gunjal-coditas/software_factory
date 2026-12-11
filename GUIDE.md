@@ -1,11 +1,12 @@
 # Developer guide: using agent-factory
 
-agent-factory turns a GitHub issue into a pull request. You label a bug
-report, a coding agent reproduces the bug as a failing test, fixes it, checks
-its own work, and opens a PR. You review and merge. The factory never merges.
+agent-factory turns a GitHub issue into a pull request. You label an issue,
+and a coding agent fixes the bug, refactors the code, or builds a small
+feature you approved, proves it with tests, checks its own work, and opens a
+PR. You review and merge. The factory never merges.
 
 This guide covers adding the factory to your repo, writing issues it can
-fix, reviewing its PRs, and what to do when it hands an issue back to you.
+handle, reviewing its PRs, and what to do when it hands an issue back to you.
 
 ## 1. Set up your repo (once, about 10 minutes)
 
@@ -48,10 +49,21 @@ You need admin rights on the repo.
 `factory:backlog`. The run appears in the Actions tab under *Agent factory*.
 The other `factory:*` labels are created on the first run.
 
-## 2. Write issues the factory can fix
+## 2. Write issues the factory can handle
 
-The factory fixes **bugs**: wrong output, an error, a crash, a regression. It
-does not build features or refactor.
+The factory does three kinds of work. A second label on the issue picks the
+kind; add it **before or together with** `factory:backlog`.
+
+| Kind | Labels | What you get |
+|---|---|---|
+| Bug fix | `factory:backlog` | A PR with a regression test that failed before the fix |
+| Refactor | `factory:refactor` + `factory:backlog` | A PR that restructures code; your existing tests are untouched and still pass |
+| Small feature | `factory:feature` + `factory:backlog` | First a plan to approve, then a PR built from it |
+
+The kind labels are created on the first run. Before that, create
+`factory:refactor` and `factory:feature` under Issues → Labels.
+
+### Bug fixes
 
 A good issue says what you did, what you expected, and what happened:
 
@@ -72,7 +84,45 @@ The agent hands the issue back to you, without changing code, if:
 - it cannot make a test fail for the reported reason;
 - 3 fix attempts in a row fail.
 
-Tips:
+### Refactors
+
+Say what to restructure and what must stay the same, for example: "Split the
+date parsing out of `buildReport` in `report.js` into its own module. Keep
+`buildReport`'s signature."
+
+A refactor is proven by your **existing** tests: they must pass before the
+agent starts and after it finishes, and it may not change them. If it modifies
+or deletes an existing test file, the workflow refuses to open a PR. It also
+hands the issue back if the code has no tests, the tests fail before it
+starts, the change would touch more than 8 files, or it would change a public
+API, a schema or a file format.
+
+### Small features
+
+Say what the feature should do, ideally as acceptance criteria: "Given
+`mytool list --json`, print a JSON array with `name` and `size` for each item;
+an empty list prints `[]`."
+
+A feature takes two runs, because only a person can decide what "correct"
+means for something new:
+
+1. **Plan.** The agent writes a plan and posts it as a comment: the acceptance
+   tests it will write, the files it will change, what is left out, and any
+   open questions. The issue gets `factory:plan-review`.
+2. **You approve.** Read the plan. To change it, edit the comment (needs write
+   access to the repo). Then add the label `factory:plan-approved`. To get a
+   new plan instead, add `factory:backlog` again.
+3. **Build.** The agent writes the acceptance tests first, watches them fail,
+   builds exactly the plan, and opens a PR. If the plan cannot be built as
+   written, it stops rather than redesign it.
+
+The build reads the plan only from the factory's own comment, never from
+comments other people post. It hands the issue back if the request is too
+vague to test, would touch more than 8 files, needs a new dependency, a
+migration or a breaking API change, or touches authentication, payments,
+secrets or CI.
+
+### Tips
 
 - One bug per issue.
 - Name the file or function if you know it. Paste the exact error.
@@ -86,19 +136,22 @@ Tips:
 |---|---|
 | `factory:backlog` | You asked for a run |
 | `factory:in-progress` | The agent is working (usually a few minutes) |
+| `factory:plan-review` | Features: a plan is posted and waits for you |
+| `factory:plan-approved` | Features: you approved the plan; the build starts |
 | `factory:verify` | A PR is open and waiting for your review |
 | `factory:needs-human` | The factory stopped; a comment on the issue says why |
 
 Behind the scenes there are three agent runs, each of which can use its own
-model: **plan** (finds the root cause, decides if the task is safe),
-**code** (failing test, fix, checks, self-review) and **docs** (writes the
-PR). Then a fresh machine applies the change and reruns `FACTORY_TEST_CMD`. A
+model: **plan** (understands the task, decides if it is safe), **code**
+(tests, change, checks, self-review) and **docs** (writes the PR). For a
+feature, the plan run happens first and the other two after your approval. Then a fresh machine applies the change and reruns `FACTORY_TEST_CMD`. A
 PR opens only if those tests pass.
 
 ## 4. Review the PR
 
-The PR is on branch `factory/issue-<N>` and says `Fixes #<N>`. Its
-description has:
+The PR is on branch `factory/issue-<N>` and says `Fixes #<N>`. A bug-fix PR's
+description has the sections below. Refactor PRs list what changed and what
+was kept unchanged; feature PRs list any differences from the approved plan.
 
 | Section | Check that |
 |---|---|
@@ -114,6 +167,10 @@ Then read the diff as you would a colleague's. In particular:
   issue, not just "does not throw".
 - **No existing test was weakened** to make things pass.
 - **Nothing outside the issue's scope changed.**
+- **Refactor:** the public names and behaviour are the same; it is only
+  better structured.
+- **Feature:** each acceptance test from the plan is there and asserts the
+  exact result, and nothing beyond the plan was built.
 
 Two things to know:
 
@@ -138,11 +195,16 @@ and what a person needs to decide, with a link to the run log.
 | 3 fix attempts failed | Read the attempts in the comment; they often point to the real cause |
 | Independent tests failed | The agent's change broke something; the test output is in the comment |
 | Change touches `.github/` | The factory never changes CI; do it yourself |
+| Refactor changed or deleted test files | The change was not a pure refactor; add tests first, or make it a feature |
+| Refactor: no tests cover the code | Add tests for that code first, then rerun |
+| No factory plan to build | Someone added `factory:plan-approved` before there was a plan; add `factory:backlog` |
+| The plan cannot be built as written | Edit the plan comment to fix it, then add `factory:plan-approved` again |
 | Could not push branch | Delete the old `factory/issue-<N>` branch, then rerun |
 | The agent job ended with `failure` or `cancelled` | Open the run log; often a missing secret, a model rate limit or a timeout |
 
 **To rerun:** add `factory:backlog` again. The `factory:needs-human` label is
-removed for you.
+removed for you. For a feature whose build failed, add `factory:plan-approved`
+again instead to rebuild from the same plan.
 If an earlier PR for the issue exists, close it and delete its branch first.
 
 **To reject a PR:** close it with a comment saying why, delete the branch, and

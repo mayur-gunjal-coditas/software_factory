@@ -50,6 +50,17 @@ flowchart LR
 Labels move `factory:backlog` → `factory:in-progress` → `factory:verify`
 (or `factory:needs-human`) → closed.
 
+The diagram shows a bug fix. A second label picks other kinds of work:
+
+| Label with `factory:backlog` | Skill | How it is proven |
+|---|---|---|
+| none | [fix-defect](plugins/agent-factory/skills/fix-defect/SKILL.md) | A regression test that fails without the fix |
+| `factory:refactor` | [refine-code](plugins/agent-factory/skills/refine-code/SKILL.md) | The existing tests pass before and after; `finish.sh` refuses changes to existing test files |
+| `factory:feature` | [add-feature](plugins/agent-factory/skills/add-feature/SKILL.md) | Two runs: the plan is posted for a human (`factory:plan-review`), who approves it with `factory:plan-approved`; the build then writes the plan's acceptance tests first |
+
+The feature build reads the plan only from the workflow bot's own comment, so
+other people's comments cannot replace it. See [GUIDE.md](GUIDE.md#2-write-issues-the-factory-can-handle).
+
 1. **Intake:** you add the label `factory:backlog` to an issue. Only people
    who can label issues can start a run.
 2. **Claim:** the workflow moves the issue to `factory:in-progress`. The agent
@@ -369,7 +380,7 @@ it should refuse.
 
 | Path | What it is |
 |---|---|
-| [plugins/agent-factory/skills/fix-defect](plugins/agent-factory/skills/fix-defect/SKILL.md) | The procedure the agent follows |
+| [plugins/agent-factory/skills/](plugins/agent-factory/skills/) | The procedures the agent follows: `fix-defect`, `refine-code`, `add-feature` |
 | [plugins/agent-factory/agents/merge-reviewer.md](plugins/agent-factory/agents/merge-reviewer.md) | The reviewer that scores merge confidence |
 | [scripts/claim.sh](scripts/claim.sh), [scripts/finish.sh](scripts/finish.sh) | The workflow's GitHub steps, shared by every template |
 | [scripts/package.sh](scripts/package.sh), [scripts/apply.sh](scripts/apply.sh) | Carry the agent's result to a fresh machine as data: a patch and the hand-off text |

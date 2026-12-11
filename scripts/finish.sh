@@ -3,7 +3,9 @@
 # The agent never touches GitHub; this script does all of it, so every tool behaves the same.
 # Usage: finish.sh <issue-number>   Run from the repo root, after the agent step.
 # Needs: GH_TOKEN, GITHUB_REPOSITORY. Uses GITHUB_SERVER_URL and GITHUB_RUN_ID for the log link.
-# Reads: .factory/stop.md, .factory/pr-title.txt, .factory/pr-body.md
+# Reads: .factory/stop.md, .factory/plan.md, .factory/pr-title.txt, .factory/pr-body.md
+# FACTORY_STAGE=plan: post .factory/plan.md for approval instead of opening a PR (feature mode).
+# FACTORY_KIND=refactor: refuse changes to existing test files, which must prove behaviour is unchanged.
 set -euo pipefail
 
 issue="$1"
@@ -26,6 +28,19 @@ to_human() {
 if [ -s .factory/stop.md ]; then
   to_human "$(cat .factory/stop.md)"
 fi
+# Feature mode, first run: a human approves the plan before any code is written.
+if [ "${FACTORY_STAGE:-}" = plan ]; then
+  [ -s .factory/plan.md ] || to_human "agent-factory finished planning without writing a plan."
+  # The marker lets the build run find this comment; only comments by the workflow's bot are trusted.
+  { printf '<!-- factory:plan -->\n## Plan for review\n\n'
+    head -c 60000 .factory/plan.md  # GitHub comments are limited to 65,536 characters
+    printf '\n\n---\nTo build this, add the label `factory:plan-approved`. To change the plan first, edit this comment (needs write access) and then add the label. To plan again, label the issue `factory:backlog`.\n\n%s\n' "$footer"
+  } > .factory/comment.md
+  gh issue edit "$issue" -R "$repo" --remove-label factory:in-progress --add-label factory:plan-review
+  gh issue comment "$issue" -R "$repo" --body-file .factory/comment.md
+  bash "$here/project-sync.sh" "$issue" "Needs human"
+  exit 0
+fi
 if [ ! -s .factory/pr-title.txt ] || [ ! -s .factory/pr-body.md ]; then
   to_human "agent-factory finished without a PR title and description, so no pull request was opened."
 fi
@@ -36,6 +51,16 @@ fi
 # Enforced here, not just asked of the agent: workflows and CI config are off limits.
 if printf '%s\n' "$changed" | grep -q '^\.github/'; then
   to_human "agent-factory changed files under .github/, which it is not allowed to do. No pull request was opened."
+fi
+if [ "${FACTORY_KIND:-}" = refactor ]; then
+  # shortcut: test files are found by common naming conventions; extend the pattern for other layouts.
+  tests=$(git diff --name-only --diff-filter=MDR HEAD |
+    grep -E '(^|/)(tests?|__tests__|specs?)/|[._-](test|spec)s?\.[^/]+$|(^|/)test_[^/]+$|Tests?\.[a-z]+$' || true)
+  if [ -n "$tests" ]; then
+    to_human "This is a refactor, so the existing tests must stay as they are to prove behaviour did not change. agent-factory changed or deleted these test files, so no pull request was opened:
+
+$(printf '%s\n' "$tests" | sed 's/^/    /')"
+  fi
 fi
 
 title=$(head -n 1 .factory/pr-title.txt)

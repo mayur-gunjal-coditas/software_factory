@@ -99,4 +99,46 @@ if GH_FAIL_PROJECT=1 FACTORY_PROJECT=3 FACTORY_PROJECT_TOKEN=t bash "$finish" 5 
 check "broken board -> run still succeeds and labels verify" \
   '[ "$status" = 0 ] && grep -q "add-label factory:verify" "$GH_LOG"'
 
+new_repo
+echo "Add a --json flag to list." > .factory/plan.md
+FACTORY_STAGE=plan bash "$finish" 5 > /dev/null
+check "feature plan -> plan posted with marker, labelled plan-review, nothing pushed" \
+  'head -n 1 .factory/comment.md | grep -qx "<!-- factory:plan -->" && grep -q "Add a --json flag" .factory/comment.md &&
+   grep -q "add-label factory:plan-review" "$GH_LOG" && ! git ls-remote --exit-code origin factory/issue-5 > /dev/null'
+
+new_repo
+FACTORY_STAGE=plan bash "$finish" 5 > /dev/null
+check "feature plan missing -> needs-human" 'grep -q "add-label factory:needs-human" "$GH_LOG"'
+
+new_repo
+echo "No safe plan." > .factory/stop.md; echo "half a plan" > .factory/plan.md
+FACTORY_STAGE=plan bash "$finish" 5 > /dev/null
+check "feature plan with stop.md -> needs-human, plan not posted" \
+  'grep -q "needs-human" "$GH_LOG" && ! grep -q "factory:plan" .factory/comment.md'
+
+new_repo
+mkdir -p tests; echo "assert 1" > tests/app_test.py; echo "old" > src.test.js
+git add .; git commit -q -m tests; git push -q origin main
+echo "two" > app.txt; echo "assert 2" > tests/app_test.py; rm src.test.js; echo "new" > tests/extra_test.py
+echo "refactor: x" > .factory/pr-title.txt; echo "body" > .factory/pr-body.md
+FACTORY_KIND=refactor bash "$finish" 5 > /dev/null
+check "refactor changing or deleting tests -> needs-human, files listed, nothing pushed" \
+  'grep -q "needs-human" "$GH_LOG" && grep -q "tests/app_test.py" .factory/comment.md && grep -q "src.test.js" .factory/comment.md &&
+   ! grep -q "extra_test.py" .factory/comment.md && ! git ls-remote --exit-code origin factory/issue-5 > /dev/null'
+
+new_repo
+mkdir -p tests; echo "assert 1" > tests/app_test.py; git add .; git commit -q -m tests; git push -q origin main
+echo "two" > app.txt; echo "assert 2" > tests/new_test.py
+echo "refactor: x" > .factory/pr-title.txt; echo "body" > .factory/pr-body.md
+FACTORY_KIND=refactor bash "$finish" 5 > /dev/null
+check "refactor adding a test, existing tests untouched -> PR opened" \
+  'git ls-remote --exit-code origin factory/issue-5 > /dev/null && grep -q "add-label factory:verify" "$GH_LOG"'
+
+new_repo
+mkdir -p tests; echo "assert 1" > tests/app_test.py; git add .; git commit -q -m tests; git push -q origin main
+echo "assert 2" > tests/app_test.py
+echo "fix: x" > .factory/pr-title.txt; echo "body" > .factory/pr-body.md
+bash "$finish" 5 > /dev/null
+check "bug fix may still change an existing test -> PR opened" 'grep -q "add-label factory:verify" "$GH_LOG"'
+
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

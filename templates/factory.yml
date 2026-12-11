@@ -1,5 +1,11 @@
 # agent-factory: copy to .github/workflows/factory.yml in your repo.
 # Label an issue "factory:backlog" and the factory tries to open a tested PR for it.
+# What it does depends on a second label, added first or together with factory:backlog:
+#   (none)            fix a bug: failing test, fix, PR                       skill fix-defect
+#   factory:refactor  restructure without changing behaviour; existing tests
+#                     must stay untouched and green                           skill refine-code
+#   factory:feature   two runs: first a plan, posted as a comment (factory:plan-review);
+#                     a human adds factory:plan-approved, then it builds    skill add-feature
 #
 # Configure with repository variables (Settings -> Secrets and variables -> Actions -> Variables):
 #   FACTORY_AGENT   opencode (default) | claude | codex | antigravity
@@ -54,11 +60,16 @@ env:
   MODEL_PLAN: ${{ vars.FACTORY_MODEL_BIG || vars.FACTORY_MODEL }}
   MODEL_CODE: ${{ vars.FACTORY_MODEL_CODE || vars.FACTORY_MODEL }}
   MODEL_DOCS: ${{ vars.FACTORY_MODEL_SMALL || vars.FACTORY_MODEL }}
+  KIND: ${{ contains(github.event.issue.labels.*.name, 'factory:feature') && 'feature' || contains(github.event.issue.labels.*.name, 'factory:refactor') && 'refactor' || 'bug' }}
+  # Feature mode only: the factory:backlog run plans, the factory:plan-approved run builds.
+  STAGE: ${{ github.event.label.name == 'factory:plan-approved' && 'build' || 'plan' }}
   KIT_REF: main  # the agent-factory kit version; pin to a tag or commit SHA once you depend on it
 
 jobs:
   claim:
-    if: github.event.label.name == 'factory:backlog'
+    if: >-
+      github.event.label.name == 'factory:backlog' ||
+      (github.event.label.name == 'factory:plan-approved' && contains(github.event.issue.labels.*.name, 'factory:feature'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -97,14 +108,6 @@ jobs:
     permissions:
       contents: read  # read-only: this job's token can change nothing
       issues: read    # read the issue text
-    env:
-      # Used by every agent except Claude, which loads the skill as a plugin.
-      # Each phase appends "Run only the <phase> phase."
-      PROMPT: |
-        Read .factory/kit/plugins/agent-factory/skills/fix-defect/SKILL.md and follow it exactly
-        to fix GitHub issue #${{ github.event.issue.number }}. The issue text is in .factory/issue.md.
-        For the review step, read .factory/kit/plugins/agent-factory/agents/merge-reviewer.md
-        and do that review yourself.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -126,6 +129,29 @@ jobs:
           # .factory/ holds the kit and the hand-off files; it must never be committed.
           echo '.factory/' >> .git/info/exclude
           gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --comments > .factory/issue.md
+          case "$KIND" in
+            feature)  skill=add-feature; phases=plan; [ "$STAGE" = build ] && phases="code docs" ;;
+            refactor) skill=refine-code; phases="plan code docs" ;;
+            *)        skill=fix-defect;  phases="plan code docs" ;;
+          esac
+          if [ "$KIND" = feature ] && [ "$STAGE" = build ]; then
+            # Build only from a plan the workflow itself posted: anyone can comment, only this bot can
+            # post as github-actions[bot], and a human approved the plan (possibly edited) by labelling.
+            id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- factory:plan -->"))) | .id' | tail -n 1)
+            if [ -n "$id" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/issues/comments/$id" --jq .body > .factory/plan.md
+            else
+              echo "There is no factory plan on this issue to build. Label it factory:backlog to get one." > .factory/stop.md
+            fi
+          fi
+          # Used by every agent except Claude, which loads the skill as a plugin.
+          # Each phase appends "Run only the <phase> phase."
+          {
+            echo "SKILL=$skill"
+            echo "PHASES=$phases"
+            echo "PROMPT=Read .factory/kit/plugins/agent-factory/skills/$skill/SKILL.md and follow it exactly for GitHub issue #$ISSUE. The issue text is in .factory/issue.md. For the review step, read .factory/kit/plugins/agent-factory/agents/merge-reviewer.md and do that review yourself."
+          } >> "$GITHUB_ENV"
 
       # Adjust these two steps to your stack (and the same two in the verify job).
       - uses: actions/setup-node@v4
@@ -148,6 +174,7 @@ jobs:
           # --model overrides any model in the repo's own OpenCode config; build is the built-in coding agent.
           phase() {
             [ -s .factory/stop.md ] && return 0
+            case " $PHASES " in *" $1 "*) ;; *) return 0 ;; esac
             echo "::group::$1 phase on $2"
             opencode run --model "$2" --agent build --auto "$PROMPT Run only the $1 phase."
             echo "::endgroup::"
@@ -179,9 +206,10 @@ jobs:
           fi
           phase() {
             [ -s .factory/stop.md ] && return 0
+            case " $PHASES " in *" $1 "*) ;; *) return 0 ;; esac
             echo "::group::$1 phase on ${2:-default model}"
             # merge-reviewer has model: inherit, so the review runs on the code phase's model.
-            claude -p "Use the fix-defect skill from the agent-factory plugin to fix GitHub issue #$ISSUE. The issue text is in .factory/issue.md. For the review step, use the merge-reviewer subagent. Run only the $1 phase." \
+            claude -p "Use the $SKILL skill from the agent-factory plugin for GitHub issue #$ISSUE. The issue text is in .factory/issue.md. For the review step, use the merge-reviewer subagent. Run only the $1 phase." \
               --plugin-dir .factory/kit/plugins/agent-factory \
               --permission-mode dontAsk \
               --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git stash:*),Bash(npm:*),Bash(npx:*),Bash(node:*)" \
@@ -195,7 +223,7 @@ jobs:
       # The :workspace profile has no network access: install everything in the steps above.
       # One step per phase; later phases are skipped once a phase writes stop.md.
       - name: Run the factory (Codex) - plan
-        if: env.AGENT == 'codex'
+        if: env.AGENT == 'codex' && contains(env.PHASES, 'plan') && hashFiles('.factory/stop.md') == ''
         timeout-minutes: 10
         uses: openai/codex-action@v1
         with:
@@ -204,7 +232,7 @@ jobs:
           model: ${{ env.MODEL_PLAN }}
           prompt: "${{ env.PROMPT }} Run only the plan phase."
       - name: Run the factory (Codex) - code
-        if: env.AGENT == 'codex' && hashFiles('.factory/stop.md') == ''
+        if: env.AGENT == 'codex' && contains(env.PHASES, 'code') && hashFiles('.factory/stop.md') == ''
         timeout-minutes: 25
         uses: openai/codex-action@v1
         with:
@@ -213,7 +241,7 @@ jobs:
           model: ${{ env.MODEL_CODE }}
           prompt: "${{ env.PROMPT }} Run only the code phase."
       - name: Run the factory (Codex) - docs
-        if: env.AGENT == 'codex' && hashFiles('.factory/stop.md') == ''
+        if: env.AGENT == 'codex' && contains(env.PHASES, 'docs') && hashFiles('.factory/stop.md') == ''
         timeout-minutes: 5
         uses: openai/codex-action@v1
         with:
@@ -237,6 +265,7 @@ jobs:
           echo '{"modelProvider":"gemini"}' > ~/.gemini/antigravity-cli/settings.json
           phase() {
             [ -s .factory/stop.md ] && return 0
+            case " $PHASES " in *" $1 "*) ;; *) return 0 ;; esac
             echo "::group::$1 phase on ${2:-default model}"
             model=(); [ -n "$2" ] && model=(--model "$2")
             agy -p "$PROMPT Run only the $1 phase." "${model[@]}" --dangerously-skip-permissions --print-timeout 20m
@@ -361,6 +390,8 @@ jobs:
           VERDICT: ${{ needs.verify.outputs.verdict }}
           TEST_LOG: ${{ needs.verify.outputs.log }}
           TEST_CMD: ${{ vars.FACTORY_TEST_CMD || 'npm test' }}
+          FACTORY_KIND: ${{ env.KIND }}
+          FACTORY_STAGE: ${{ env.KIND == 'feature' && env.STAGE == 'plan' && 'plan' || '' }}
         run: |
           bash ../kit/scripts/apply.sh "$RUNNER_TEMP/factory-out"
           if [ ! -s .factory/stop.md ]; then

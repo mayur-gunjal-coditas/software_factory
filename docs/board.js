@@ -13,9 +13,11 @@
 
   // Most advanced label wins if an issue somehow carries several.
   const OPEN_ORDER = ['needs-human', 'verify', 'in-progress', 'backlog'];
+  // Feature plans: waiting for approval needs a person; approved means a build is starting.
+  const ALIAS = { 'factory:plan-review': 'factory:needs-human', 'factory:plan-approved': 'factory:in-progress' };
 
   function stageOf(issue) {
-    const names = (issue.labels || []).map((l) => (typeof l === 'string' ? l : l.name));
+    const names = (issue.labels || []).map((l) => (typeof l === 'string' ? l : l.name)).map((n) => ALIAS[n] || n);
     if (!names.some((n) => n.startsWith('factory:'))) return null;
     if (issue.state === 'closed') return 'done';
     return OPEN_ORDER.find((s) => names.includes('factory:' + s)) || null;

@@ -34,6 +34,12 @@ test('stageOf: label decides the open stage; closed is done; others ignored', ()
   assert.strictEqual(stageOf(issue(1, ['factory:backlog', 'factory:needs-human'])), 'needs-human');
 });
 
+test('stageOf: a feature plan waiting for approval needs a human; an approved one is in progress', () => {
+  assert.strictEqual(stageOf(issue(1, ['factory:feature', 'factory:plan-review'])), 'needs-human');
+  assert.strictEqual(stageOf(issue(1, ['factory:feature', 'factory:plan-approved'])), 'in-progress');
+  assert.strictEqual(stageOf(issue(1, ['factory:refactor', 'factory:backlog'])), 'backlog');
+});
+
 test('parseFooter reads agent and model; null without a footer', () => {
   assert.deepStrictEqual(parseFooter('body' + footer('opencode', 'openrouter/google/gemma-4-31b-it:free')),
     { agent: 'opencode', model: 'openrouter/google/gemma-4-31b-it:free' });
