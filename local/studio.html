@@ -3,277 +3,555 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agent-factory</title>
+<title>Software Factory</title>
 <style>
-  :root { --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #5d6677; --line: #dde1e8; --accent: #2457d6; --ok: #137333; --bad: #b3261e; --chip: #eef2fb; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #14171c; --card: #1d2128; --text: #e6e9ef; --muted: #9aa3b2; --line: #2e3440; --accent: #7aa2ff; --ok: #6fcf8a; --bad: #ff8a80; --chip: #252b36; }
+  :root {
+    --bg: #0a0f1d; --side: #0d1324; --card: #111a2f; --card2: #0d1528; --line: #1e2a45; --line2: #2a3858;
+    --text: #e7ebf5; --muted: #8e9ab5; --dim: #5f6b88; --accent: #5b6cff; --accent2: #8794ff;
+    --amber: #f5b942; --green: #34d399; --red: #f87171; --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
-  h1 { font-size: 22px; margin: 0; }
-  h2 { font-size: 17px; margin: 0 0 12px; }
-  .sub { color: var(--muted); margin: 4px 0 20px; word-break: break-all; }
-  section, details { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
-  summary { cursor: pointer; font-weight: 600; font-size: 17px; }
-  details[open] summary { margin-bottom: 12px; }
-  label { display: block; font-weight: 600; margin: 12px 0 4px; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); display: flex; }
+  a { color: var(--accent2); }
+  :focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+  /* sidebar */
+  aside { width: 248px; flex: none; overflow-x: hidden; background: var(--side); border-right: 1px solid var(--line); padding: 22px 14px; display: flex; flex-direction: column; gap: 6px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  .brand { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; }
+  .brand i { width: 12px; height: 12px; border-radius: 4px; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+  aside label { font-size: 12px; color: var(--muted); padding: 6px 8px 2px; }
+  aside select { margin: 0 4px 10px; }
+  nav a { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 8px; color: var(--text); text-decoration: none; font-weight: 500; }
+  nav a:hover { background: var(--card); }
+  nav a[aria-current=page] { background: var(--accent); color: #fff; }
+  .badge { background: var(--amber); color: #1b1300; border-radius: 999px; font-size: 12px; font-weight: 700; padding: 0 8px; }
+  .side-foot { margin-top: auto; font-size: 12px; color: var(--dim); padding: 8px; }
+  /* main */
+  main { flex: 1; min-width: 0; padding: 28px 32px 60px; max-width: 1280px; }
+  header.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+  h1 { font-size: 28px; margin: 0; letter-spacing: -.01em; }
+  h2 { font-size: 17px; margin: 0 0 14px; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { border: 1px solid var(--line2); border-radius: 999px; padding: 4px 12px; font-size: 13px; color: var(--muted); }
+  .pill b { color: var(--text); font-weight: 600; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--dim); margin-right: 6px; vertical-align: 1px; }
+  .dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 18px; }
+  .grid2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+  .grid2 > .card { margin-bottom: 0; }
+  @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } }
+  /* kpis */
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 18px; }
+  .kpi { border-left: 3px solid var(--accent); padding: 4px 16px; }
+  .kpi span { color: var(--muted); font-size: 13px; }
+  .kpi b { display: block; font-size: 30px; font-weight: 700; }
+  .kpi.amber { border-color: var(--amber); } .kpi.green { border-color: var(--green); } .kpi.red { border-color: var(--red); } .kpi.violet { border-color: #a78bfa; }
+  @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  /* current run */
+  .runhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+  .runhead h2 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); }
+  .mono { font-family: var(--mono); }
+  .stages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; position: relative; }
+  @media (max-width: 1000px) { .stages { grid-template-columns: repeat(2, 1fr); } }
+  .stage { background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-height: 170px; display: flex; flex-direction: column; gap: 10px; }
+  .stage .t { display: flex; gap: 10px; align-items: center; }
+  .stage .ic { width: 34px; height: 34px; border: 1px solid var(--line2); border-radius: 9px; display: grid; place-items: center; font-family: var(--mono); color: var(--muted); flex: none; }
+  .stage .n { font-weight: 700; } .stage .s { font-size: 13px; color: var(--muted); }
+  .stage .bar { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .stage .bar i { display: block; height: 100%; width: 0; background: var(--accent); }
+  .stage .box { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-family: var(--mono); font-size: 12px; color: var(--muted); flex: 1; white-space: pre-wrap; word-break: break-word; }
+  .stage.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; } .stage.active .s { color: var(--accent2); } .stage.active .bar i { width: 60%; animation: pulse 1.4s ease-in-out infinite; }
+  .stage.done .s { color: var(--green); } .stage.done .bar i { width: 100%; background: var(--green); }
+  .stage.waiting { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber) inset; } .stage.waiting .s { color: var(--amber); } .stage.waiting .bar i { width: 100%; background: var(--amber); }
+  .stage.failed { border-color: var(--red); } .stage.failed .s { color: var(--red); } .stage.failed .bar i { width: 100%; background: var(--red); }
+  .stage.skipped { opacity: .45; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .stage.active .bar i { animation: none; } }
+  /* lists */
+  .act { display: flex; flex-direction: column; gap: 10px; }
+  .act div { display: flex; gap: 12px; align-items: center; background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .act div .dot { flex: none; }
+  .act div span { flex: 1; }
+  .out { font-family: var(--mono); font-size: 13px; color: var(--muted); white-space: pre-wrap; word-break: break-word; max-height: 290px; overflow: auto; margin: 0; }
+  .out .hl { color: var(--amber); }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 13px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: var(--card2); }
+  .st { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 10px; border: 1px solid currentColor; white-space: nowrap; }
+  .st.running { color: var(--accent2); } .st.done { color: var(--green); } .st.waiting { color: var(--amber); } .st.failed { color: var(--red); } .st.neutral { color: var(--muted); }
+  .bars div { display: grid; grid-template-columns: 110px 1fr 80px; gap: 12px; align-items: center; margin-bottom: 10px; }
+  .bars i { display: block; height: 8px; border-radius: 4px; background: var(--accent); }
+  .bars em { font-style: normal; text-align: right; font-family: var(--mono); color: var(--muted); }
+  /* forms */
+  .form { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; }
+  .form .full { grid-column: 1 / -1; }
+  @media (max-width: 800px) { .form { grid-template-columns: 1fr; } }
+  .form label { display: block; font-weight: 600; margin: 10px 0 4px; }
   .hint { color: var(--muted); font-size: 13px; font-weight: 400; }
-  input, select, textarea { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; }
-  textarea { min-height: 70px; resize: vertical; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
-  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
-  button { font: inherit; font-weight: 600; padding: 9px 16px; border-radius: 7px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; margin: 12px 8px 0 0; }
-  button.plain { background: transparent; color: var(--accent); }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-  .chip { background: var(--chip); color: var(--text); border: 1px solid var(--line); margin: 0; font-weight: 400; padding: 6px 10px; text-align: left; }
-  .tag { font-size: 12px; color: var(--muted); margin-left: 6px; }
-  .status { font-weight: 600; }
-  .ok { color: var(--ok); } .bad { color: var(--bad); }
-  #actions:empty { display: none; }
-  #actions { border-left: 4px solid var(--accent); padding: 4px 0 4px 12px; margin: 12px 0; }
-  #actions p { margin: 6px 0; }
-  a { color: var(--accent); }
-  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 12px; max-height: 420px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 13px; margin: 12px 0 0; }
-  .msg { margin-top: 10px; }
-  [hidden] { display: none !important; }
+  input, select, textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+  textarea { min-height: 90px; resize: vertical; }
+  button { font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 9px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--accent2); border-color: var(--line2); }
+  button.warn { background: transparent; color: var(--red); border-color: var(--red); }
+  button.amber { background: var(--amber); border-color: var(--amber); color: #1b1300; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { background: var(--card2); color: var(--text); border: 1px solid var(--line2); font-weight: 500; padding: 7px 12px; text-align: left; }
+  .tag { font-size: 11px; color: var(--amber); margin-left: 6px; }
+  .action { border: 1px solid var(--amber); background: rgba(245, 185, 66, .07); border-radius: 12px; padding: 16px; margin: 0 0 18px; }
+  .action.ok { border-color: var(--green); background: rgba(52, 211, 153, .07); }
+  .action.bad { border-color: var(--red); background: rgba(248, 113, 113, .07); }
+  .action p { margin: 0 0 8px; }
+  .finding { display: grid; grid-template-columns: 90px 80px 1fr; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .sev { font-weight: 700; font-size: 12px; } .sev.CRITICAL, .sev.HIGH { color: var(--red); } .sev.MEDIUM { color: var(--amber); } .sev.LOW { color: var(--muted); }
+  pre.log { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px; max-height: 520px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 var(--mono); color: var(--muted); margin: 0; }
+  .empty { color: var(--muted); padding: 24px; text-align: center; border: 1px dashed var(--line2); border-radius: 12px; }
+  #toast { position: fixed; bottom: 20px; right: 20px; max-width: 420px; background: var(--card); border: 1px solid var(--red); color: var(--text); padding: 12px 16px; border-radius: 10px; display: none; }
+  #toast.show { display: block; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>
 </head>
 <body>
-<main>
-  <h1>agent-factory</h1>
-  <p class="sub" id="where">Loading…</p>
-
-  <details id="setup">
-    <summary>1. Setup <span class="hint" id="setupState"></span></summary>
-    <form id="setupForm">
-      <div class="grid">
-        <div>
-          <label for="FACTORY_AGENT">Coding agent</label>
-          <select id="FACTORY_AGENT"><option>claude</option><option>opencode</option><option>codex</option><option>antigravity</option></select>
-        </div>
-        <div>
-          <label for="FACTORY_MODEL">Model <span class="hint">empty: the agent's default</span></label>
-          <input id="FACTORY_MODEL" autocomplete="off">
-        </div>
-        <div>
-          <label for="FACTORY_INSTALL_CMD">Install command <span class="hint">run on a fresh copy before tests</span></label>
-          <input id="FACTORY_INSTALL_CMD" autocomplete="off" placeholder="empty: guessed from your repo">
-        </div>
-        <div>
-          <label for="FACTORY_TEST_CMD">Test command <span class="hint">must pass before any PR</span></label>
-          <input id="FACTORY_TEST_CMD" autocomplete="off" placeholder="empty: guessed from your repo">
-        </div>
-        <div>
-          <label for="FACTORY_TRACKER">Where your tickets live</label>
-          <select id="FACTORY_TRACKER"><option value="github">GitHub issues</option><option value="jira">Jira</option><option value="ado">Azure Boards</option><option value="none">Nowhere (I'll type requests)</option></select>
-        </div>
-        <div>
-          <label for="KEY" id="keyLabel">API key</label>
-          <input id="KEY" type="password" autocomplete="off">
-        </div>
-      </div>
-      <div class="grid" data-for="jira" hidden>
-        <div><label for="FACTORY_JIRA_URL">Jira address</label><input id="FACTORY_JIRA_URL" placeholder="https://yourcompany.atlassian.net"></div>
-        <div><label for="FACTORY_JIRA_PROJECT">Project key for new tickets</label><input id="FACTORY_JIRA_PROJECT" placeholder="PROJ"></div>
-        <div><label for="JIRA_EMAIL">Your Jira email</label><input id="JIRA_EMAIL" type="email" autocomplete="off"></div>
-        <div><label for="JIRA_API_TOKEN">Jira API token</label><input id="JIRA_API_TOKEN" type="password" autocomplete="off"></div>
-      </div>
-      <div class="grid" data-for="ado" hidden>
-        <div><label for="FACTORY_ADO_ORG">Azure DevOps organization</label><input id="FACTORY_ADO_ORG"></div>
-        <div><label for="FACTORY_ADO_PROJECT">Azure DevOps project</label><input id="FACTORY_ADO_PROJECT"></div>
-      </div>
-      <div class="grid" data-for="azure" hidden>
-        <div><label for="AZURE_DEVOPS_PAT">Azure DevOps token <span class="hint">Work Items and Code: read &amp; write</span></label><input id="AZURE_DEVOPS_PAT" type="password" autocomplete="off"></div>
-      </div>
-      <div class="grid" data-for="bitbucket" hidden>
-        <div><label for="BITBUCKET_USER">Bitbucket login email</label><input id="BITBUCKET_USER" autocomplete="off"></div>
-        <div><label for="BITBUCKET_TOKEN">Bitbucket API token</label><input id="BITBUCKET_TOKEN" type="password" autocomplete="off"></div>
-      </div>
-      <p class="hint">Settings are saved in <code>.agent-factory.env</code> in your repo (no secrets; commit it). Keys and tokens are saved only on this computer, in <code>~/.agent-factory/credentials</code>. Leave a key empty to keep the saved one.</p>
-      <button type="submit" id="save">Save settings</button>
-    </form>
-  </details>
-
-  <section>
-    <h2>2. What should the factory do?</h2>
-    <label for="work" class="hint">A ticket (<code>12</code>, <code>PROJ-123</code>, <code>ado:4521</code>), a requirement file (<code>docs/spec.md</code>), or just describe it.</label>
-    <textarea id="work" placeholder="e.g. Add rate limiting to the OTP resend endpoint"></textarea>
-    <button id="run">Run the factory</button>
-    <div id="ticketBox" hidden>
-      <p class="hint" style="margin:14px 0 0">Or pick an open issue:</p>
-      <div class="chips" id="tickets"></div>
-    </div>
-    <p class="hint msg" id="ticketMsg"></p>
-  </section>
-
-  <section id="jobBox" hidden aria-live="polite">
-    <h2>3. Progress</h2>
-    <div><span class="status" id="status"></span> <span class="hint" id="jobTitle"></span></div>
-    <div id="actions"></div>
-    <details style="padding:0;border:0;margin:0" id="logWrap" open>
-      <summary class="hint" style="font-size:13px">Full log</summary>
-      <pre id="log"></pre>
-    </details>
-  </section>
-  <p class="bad msg" id="error" role="alert"></p>
-</main>
+<aside>
+  <div class="brand"><i></i>Software Factory</div>
+  <label for="project">Project</label>
+  <select id="project"></select>
+  <nav id="nav">
+    <a href="#/overview">Overview</a>
+    <a href="#/new">New request</a>
+    <a href="#/runs">Runs <span class="badge" id="waitBadge" hidden></span></a>
+    <a href="#/agents">Agents &amp; models</a>
+    <a href="#/projects">Projects</a>
+    <a href="#/settings">Settings</a>
+  </nav>
+  <div class="side-foot">Runs on this computer. A human always merges.</div>
+</aside>
+<main id="main" tabindex="-1"><p class="sub">Loading…</p></main>
+<div id="toast" role="alert"></div>
 <script>
 'use strict';
+// ---------- helpers ----------
 const $ = (id) => document.getElementById(id);
-const KEY_FOR = { claude: 'ANTHROPIC_API_KEY', codex: 'OPENAI_API_KEY', antigravity: 'GEMINI_API_KEY', opencode: 'OPENROUTER_API_KEY' };
-const SETTINGS = ['FACTORY_AGENT', 'FACTORY_MODEL', 'FACTORY_TEST_CMD', 'FACTORY_INSTALL_CMD', 'FACTORY_TRACKER', 'FACTORY_JIRA_URL', 'FACTORY_JIRA_PROJECT', 'FACTORY_ADO_ORG', 'FACTORY_ADO_PROJECT'];
-const SECRETS = ['JIRA_EMAIL', 'JIRA_API_TOKEN', 'AZURE_DEVOPS_PAT', 'BITBUCKET_USER', 'BITBUCKET_TOKEN'];
-let info = {}, timer = null, then = null;
-
-async function api(path, body) {
-  const opts = body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agent-Factory': '1' }, body: JSON.stringify(body) } : {};
-  let r;
-  try { r = await fetch(path, opts); } catch {
-    throw new Error('The factory is not running. In Git Bash, inside your repo, run: factory ui   (then use the page it opens)');
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) e[k] = v; else if (k === 'class') e.className = v; else e.setAttribute(k, v === true ? '' : v);
   }
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.append(k.nodeType ? k : String(k));
+  return e;
+}
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 6000); }
+async function api(path, body) {
+  let r;
+  try {
+    r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agent-Factory': '1' }, body: JSON.stringify(body) } : {});
+  } catch { throw new Error('The factory console is not running. In Git Bash run: factory ui'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.message || 'Request failed (' + r.status + ')');
   return j;
 }
-function error(e) {
-  $('error').textContent = e ? e.message || String(e) : '';
-  if (e) $('error').scrollIntoView({ block: 'nearest' });
+const ago = (iso) => { const s = (Date.now() - new Date(iso)) / 1000; return s < 60 ? 'now' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; };
+const titleOf = (r) => /^\d+$/.test(r.title) ? 'Issue #' + r.title : /^gh:\d+$/.test(r.title) ? 'Issue #' + r.title.slice(3) : r.title;
+const money = (x) => '$' + (x < 1 ? x.toFixed(3) : x.toFixed(2));
+const KEY_FOR = { claude: 'ANTHROPIC_API_KEY', codex: 'OPENAI_API_KEY', antigravity: 'GEMINI_API_KEY', opencode: 'OPENROUTER_API_KEY' };
+
+// ---------- reading a run's log ----------
+// The scripts print "factory: ..." progress lines; everything on the page comes from them.
+function analyze(r) {
+  const log = r.log || r.tail || '';
+  const head = log.match(/^factory: (\S+?)(?: (\S+))?: (\w+) \(([^)]*)\) with (\S+); code on (\S+)/m);
+  const kind = head ? head[3] : r.type === 'run' ? '' : r.type;
+  const phases = head ? head[4].split(' -> ') : [];
+  const pr = (log.match(/agent-factory: pull request (\S+)/) || [])[1];
+  const handed = /factory: handed back to a person:/.test(log);
+  const stopText = handed ? log.split('factory: handed back to a person:')[1].split('\n').filter((l) => l.startsWith('  | ')).map((l) => l.slice(4)).join('\n') : '';
+  const qi = stopText.indexOf('## Questions');
+  const questions = qi >= 0 ? stopText.slice(qi + 12).trim() : '';
+  const reviews = [...log.matchAll(/^factory: review: (\d+) blocking\n((?: {2}\| .*\n?)*)/gm)];
+  const lastReview = reviews.length ? reviews[reviews.length - 1] : null;
+  const findings = lastReview ? lastReview[2].split('\n').map((l) => l.slice(4)).map((l) => l.match(/^- \[(\w+)\] \[(\w+)\] (.*)$/)).filter(Boolean).map((m) => ({ sev: m[1], lens: m[2], text: m[3] })) : [];
+  const usage = [...log.matchAll(/^factory: usage (\w+): ([\d,]+) in, ([\d,]+) out, \$([\d.]+)/gm)].map((m) => ({ phase: m[1], in: +m[2].replace(/,/g, ''), out: +m[3].replace(/,/g, ''), cost: +m[4] }));
+  const total = usage.filter((u) => u.phase === 'total');
+  const cost = total.length ? total[total.length - 1].cost : usage.reduce((s, u) => s + (u.phase === 'total' ? 0 : u.cost), 0);
+  const rounds = (log.match(/factory: fixing review findings/g) || []).length;
+  const tests = (log.match(/^factory: tests: (\w+)/m) || [])[1];
+  const builds = [...log.matchAll(/^ {2}factory run (.+)$/gm)].map((m) => m[1].trim());
+  const planPosted = head && kind === 'feature' && phases.length === 1 && r.exit === 0 && !handed;
+  const tickets = (log.match(/factory: waiting for approval: (.*)/) || [])[1];
+
+  let outcome = 'running', label = 'Running';
+  if (r.waiting) { outcome = 'waiting'; label = 'Approve tickets'; }
+  else if (r.running) { outcome = 'running'; label = 'Running'; }
+  else if (r.type === 'setup') { outcome = r.exit === 0 ? 'done' : 'failed'; label = r.exit === 0 ? 'Saved' : 'Failed'; }
+  else if (r.type === 'approve') { outcome = r.exit === 0 ? 'done' : 'failed'; label = r.exit === 0 ? 'Plan approved' : 'Failed'; }
+  else if (pr) { outcome = 'done'; label = 'PR open'; }
+  else if (questions) { outcome = 'waiting'; label = 'Has questions'; }
+  else if (handed) { outcome = 'failed'; label = 'Handed back'; }
+  else if (planPosted) { outcome = 'waiting'; label = 'Approve plan'; }
+  else if (builds.length) { outcome = 'done'; label = 'Tickets created'; }
+  else if (/not approved; nothing was created/.test(log)) { outcome = 'neutral'; label = 'Not approved'; }
+  else if (r.exit === 0) { outcome = 'done'; label = 'Finished'; }
+  else { outcome = 'failed'; label = r.exit === null ? 'Interrupted' : 'Error'; }
+
+  // stage cards
+  const has = (re) => re.test(log);
+  const defs = [
+    { key: 'plan', name: kind === 'decompose' ? 'Breakdown' : 'Planner', ic: 'P', started: has(/factory: plan phase/), on: phases.includes('plan') },
+    { key: 'code', name: 'Builder', ic: '</>', started: has(/factory: code phase/), on: phases.includes('code') },
+    { key: 'review', name: 'Reviewers', ic: 'R', started: has(/factory: review phase/), on: phases.includes('review') },
+    { key: 'tests', name: 'Tests', ic: 'T', started: has(/factory: rerunning/) || tests === 'pass' || tests === 'fail', on: phases.includes('code') },
+    { key: 'pr', name: 'Pull request', ic: 'PR', started: !!pr || handed && has(/factory: code phase/), on: phases.includes('code') },
+  ];
+  let last = -1; defs.forEach((d, i) => { if (d.started) last = i; });
+  const stages = defs.map((d, i) => {
+    let state = !d.on ? 'skipped' : !d.started ? 'queued' : i < last ? 'done' : r.running ? 'active' : outcome === 'done' ? 'done' : outcome === 'waiting' ? 'waiting' : 'failed';
+    if (d.key === 'tests' && tests) state = tests === 'pass' ? 'done' : tests === 'fail' ? 'failed' : state;
+    if (d.key === 'pr' && pr) state = 'done';
+    if (d.key === 'plan' && (r.waiting || planPosted)) state = 'waiting';
+    const status = { skipped: 'Not needed', queued: 'Queued', active: 'Working', done: 'Done', waiting: 'Needs you', failed: 'Stopped' }[state];
+    const box = {
+      plan: kind === 'decompose' ? (tickets || (builds.length ? builds.length + ' tickets created' : 'splits the request\ninto tickets')) : planPosted ? 'plan posted on\nthe ticket\nwaiting for you' : 'reads the ticket\nwrites the plan',
+      code: rounds ? `writes tests + code\nfix rounds: ${rounds}` : 'writes failing tests\nthen the code',
+      review: lastReview ? `code · security · UX\n${lastReview[1]} blocking\n${findings.length} finding(s)` : 'code · security · UX\nfresh agent session',
+      tests: tests ? `clean checkout\n${tests}` : 'reruns your tests\non a clean checkout',
+      pr: pr ? 'PR opened\nhuman merges' : handed ? 'handed back\nwith a reason' : 'opens the PR\nwhen all gates pass',
+    }[d.key];
+    return { ...d, state, status, box };
+  });
+  return { kind, phases, pr, handed, stopText, questions, findings, usage, cost, rounds, tests, builds, planPosted, tickets, outcome, label, stages, head };
 }
 
-function showFields() {
-  const t = $('FACTORY_TRACKER').value, agent = $('FACTORY_AGENT').value;
-  document.querySelector('[data-for=jira]').hidden = t !== 'jira';
-  document.querySelector('[data-for=ado]').hidden = t !== 'ado';
-  document.querySelector('[data-for=azure]').hidden = !(t === 'ado' || info.host === 'azure');
-  document.querySelector('[data-for=bitbucket]').hidden = info.host !== 'bitbucket';
-  const key = KEY_FOR[agent];
-  $('keyLabel').textContent = key + ' (empty if you are signed in to ' + agent + ')';
-  $('KEY').placeholder = info.secretsSet && info.secretsSet[key] ? 'saved' : '';
+// ---------- state ----------
+let S = { projects: [], runs: [] }, P = Number(localStorage.getItem('af-project') || 0), timer = null, detail = null;
+const proj = () => S.projects[P];
+const projRuns = () => S.runs.filter((r) => proj() && r.project === proj().path);
+async function refresh() {
+  S = await api('/api/state');
+  if (!S.projects[P]) P = 0;
+  const sel = $('project');
+  sel.replaceChildren(...S.projects.map((p, i) => h('option', { value: i, selected: i === P }, p.name)));
+  if (!S.projects.length) sel.append(h('option', {}, 'No project yet'));
+  const waitingN = S.runs.map((r) => analyze(r)).filter((a) => a.outcome === 'waiting').length;
+  $('waitBadge').textContent = waitingN; $('waitBadge').hidden = !waitingN;
+}
+$('project').onchange = (e) => { P = Number(e.target.value); localStorage.setItem('af-project', P); route(); };
+
+// ---------- views ----------
+function stageCards(a) {
+  return h('div', { class: 'stages' }, a.stages.map((s) => h('div', { class: 'stage ' + s.state },
+    h('div', { class: 't' }, h('div', { class: 'ic', 'aria-hidden': 'true' }, s.ic), h('div', {}, h('div', { class: 'n' }, s.name), h('div', { class: 's' }, s.status))),
+    h('div', { class: 'bar' }, h('i')),
+    h('div', { class: 'box' }, s.box))));
 }
 
-async function load() {
-  info = await api('/api/state');
-  $('where').textContent = info.root + ' · code on ' + (info.host === 'unknown' ? 'an unknown host' : info.host) + (info.repo ? ' (' + info.repo + ')' : '');
-  for (const k of SETTINGS) if (info.settings[k] !== undefined) $(k).value = info.settings[k];
-  for (const k of SECRETS) $(k).placeholder = info.secretsSet[k] ? 'saved' : '';
-  if (!info.configured) {
-    $('setup').open = true;
-    $('setupState').textContent = '(not set up yet: start here)';
-    if (info.host === 'github') $('FACTORY_TRACKER').value = 'github';
-    if (info.host === 'azure') $('FACTORY_TRACKER').value = 'ado';
-  } else $('setupState').textContent = '(saved)';
-  showFields();
-  if (info.job) render(info.job), poll();
-  loadTickets();
-}
-
-async function loadTickets() {
-  const r = await api('/api/tickets').catch(() => ({ tickets: [] }));
-  $('ticketMsg').textContent = r.message || '';
-  const box = $('tickets');
-  box.replaceChildren();
-  for (const t of r.tickets) {
-    const b = document.createElement('button');
-    b.className = 'chip'; b.type = 'button';
-    b.textContent = '#' + t.ref + ' ' + t.title;
-    const kind = t.labels.find((l) => /^factory:(feature|refactor|plan-approved|plan-review|in-progress|verify|needs-human)$/.test(l));
-    if (kind) { const s = document.createElement('span'); s.className = 'tag'; s.textContent = kind.slice(8); b.append(s); }
-    b.onclick = () => { $('work').value = t.ref; $('work').focus(); };
-    box.append(b);
+function actions(r, a) {
+  const p = S.projects.find((x) => x.path === r.project);
+  const pi = S.projects.indexOf(p);
+  const box = (cls, ...k) => h('div', { class: 'action ' + cls }, ...k);
+  if (r.waiting) {
+    return box('', h('p', {}, h('b', {}, a.tickets || 'Create these tickets?')), h('p', { class: 'sub' }, 'The proposed tickets are in the log below.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'amber', onclick: () => api('/api/answer', { run: r.id, yes: true }).then(poll).catch((e) => toast(e.message)) }, 'Yes, create them'),
+        h('button', { class: 'ghost', onclick: () => api('/api/answer', { run: r.id, yes: false }).then(poll).catch((e) => toast(e.message)) }, 'No')));
   }
-  $('ticketBox').hidden = !r.tickets.length;
+  if (r.running) return box('', h('p', {}, 'The factory is working. This can take several minutes.'), h('button', { class: 'warn', onclick: () => api('/api/stop', { run: r.id }).catch((e) => toast(e.message)) }, 'Stop this run'));
+  if (a.pr) return box('ok', h('p', {}, h('b', {}, 'Pull request ready for your review. ')), h('a', { href: a.pr, target: '_blank', rel: 'noopener' }, a.pr));
+  if (a.questions) {
+    const ta = h('textarea', { id: 'answers', 'aria-label': 'Your answers' });
+    return box('', h('p', {}, h('b', {}, 'The agent needs answers before it can go on:')), h('pre', { class: 'out' }, a.questions),
+      h('label', { for: 'answers', class: 'hint' }, 'Your answers (they are added to the ticket):'), ta,
+      h('div', { class: 'row' }, h('button', { onclick: () => {
+        if (!ta.value.trim()) return toast('Write your answers first.');
+        start('/api/run', { project: pi, work: r.work, answers: ta.value });
+      } }, 'Answer and run again')));
+  }
+  if (a.planPosted) {
+    const m = a.head; const ref = m[1] === 'github' ? m[2] : m[1] + ':' + m[2];
+    return box('', h('p', {}, h('b', {}, 'The plan is posted on the ticket. '), 'Read it there; if it is right, approve it and the factory builds it.'),
+      p && p.host === 'github' && m[1] === 'github' ? h('p', {}, h('a', { href: `https://github.com/${p.repo}/issues/${m[2]}`, target: '_blank', rel: 'noopener' }, 'Open the ticket')) : null,
+      h('div', { class: 'row' }, h('button', { class: 'amber', onclick: async () => {
+        try {
+          const j = await api('/api/approve-plan', { project: pi, work: ref });
+          chain[j.run] = ref; location.hash = '#/run/' + j.run;
+        } catch (e) { toast(e.message); }
+      } }, 'Approve plan and build')));
+  }
+  if (a.builds.length) {
+    return box('ok', h('p', {}, h('b', {}, 'Tickets created. '), 'Build them in order; merge each PR before building a ticket that depends on it.'),
+      h('div', { class: 'row' }, a.builds.map((b) => h('button', { class: 'ghost', onclick: () => start('/api/run', { project: pi, work: b }) }, 'Build ' + b))));
+  }
+  if (a.handed) return box('bad', h('p', {}, h('b', {}, 'Handed back to you, no pull request:')), h('pre', { class: 'out' }, a.stopText));
+  if (a.outcome === 'failed') return box('bad', h('p', {}, 'The run stopped with an error. The last lines of the log say why.'));
+  return null;
+}
+const chain = {}; // approve-plan run id -> ticket to build once approved
+
+function findingsCard(a) {
+  if (!a.findings.length && !a.stages.find((s) => s.key === 'review' && s.state !== 'queued' && s.state !== 'skipped')) return null;
+  return h('div', { class: 'card' }, h('h2', {}, 'Review findings'),
+    a.findings.length ? a.findings.map((f) => h('div', { class: 'finding' }, h('span', { class: 'sev ' + f.sev }, f.sev), h('span', { class: 'sub' }, f.lens), h('span', {}, f.text)))
+      : h('p', { class: 'sub' }, 'No findings yet.'),
+    a.rounds ? h('p', { class: 'sub' }, `Sent back to the builder ${a.rounds} time(s).`) : null);
 }
 
+function usageCard(a) {
+  const by = {};
+  for (const u of a.usage.filter((x) => x.phase !== 'total')) {
+    const t = by[u.phase] || (by[u.phase] = { phase: u.phase, in: 0, out: 0, cost: 0, runs: 0 });
+    t.in += u.in; t.out += u.out; t.cost += u.cost; t.runs += 1;
+  }
+  const names = { plan: 'Planner', code: 'Builder', review: 'Reviewers', docs: 'Docs writer' };
+  const per = Object.values(by).map((u) => ({ ...u, phase: (names[u.phase] || u.phase) + (u.runs > 1 ? ` (${u.runs} runs)` : '') }));
+  if (!per.length) return null;
+  return h('div', { class: 'card' }, h('h2', {}, 'Tokens and cost'),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Agent'), h('th', {}, 'In'), h('th', {}, 'Out'), h('th', {}, 'Cost'))),
+      h('tbody', {}, per.map((u) => h('tr', {}, h('td', {}, u.phase), h('td', { class: 'mono' }, u.in.toLocaleString()), h('td', { class: 'mono' }, u.out.toLocaleString()), h('td', { class: 'mono' }, money(u.cost)))),
+        h('tr', {}, h('td', {}, h('b', {}, 'Total')), h('td'), h('td'), h('td', { class: 'mono' }, h('b', {}, money(a.cost)))))));
+}
+
+function activity(r) {
+  const lines = (r.log || r.tail || '').split('\n').filter((l) => /^(factory|agent-factory): /.test(l) && !/^factory: usage/.test(l));
+  const last = lines.slice(-6).reverse();
+  if (!last.length) return h('p', { class: 'sub' }, 'Nothing yet.');
+  return h('div', { class: 'act' }, last.map((l, i) => h('div', {}, h('i', { class: 'dot' + (i === 0 && r.running ? ' on' : '') }), h('span', {}, l.replace(/^(agent-)?factory: /, '')))));
+}
+function output(r) {
+  const lines = (r.log || r.tail || '').split('\n').filter(Boolean).slice(-14);
+  return h('pre', { class: 'out' }, lines.map((l) => h('div', { class: /waiting|handed back|Questions/.test(l) ? 'hl' : '' }, '> ' + l)));
+}
+
+function statusPill(a) { return h('span', { class: 'st ' + a.outcome }, a.label); }
+function runsTable(list, showProject) {
+  if (!list.length) return h('div', { class: 'empty' }, 'No runs yet. Start one under New request.');
+  return h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Request'), showProject ? h('th', {}, 'Project') : null, h('th', {}, 'Kind'), h('th', {}, 'Status'), h('th', {}, 'Cost'), h('th', {}, 'Started'))),
+    h('tbody', {}, list.map((r) => {
+      const a = analyze(r);
+      return h('tr', { class: 'click', tabindex: 0, onclick: () => { location.hash = '#/run/' + r.id; }, onkeydown: (e) => { if (e.key === 'Enter') location.hash = '#/run/' + r.id; } },
+        h('td', {}, titleOf(r)), showProject ? h('td', { class: 'sub' }, r.project.split(/[\\/]/).pop()) : null, h('td', { class: 'sub' }, a.kind || r.type),
+        h('td', {}, statusPill(a)), h('td', { class: 'mono sub' }, a.cost ? money(a.cost) : '–'), h('td', { class: 'sub' }, ago(r.started)));
+    })));
+}
+
+function topbar(title, extra) {
+  const p = proj();
+  return h('header', { class: 'top' }, h('h1', {}, title), h('div', { class: 'pills' },
+    p ? h('span', { class: 'pill' }, h('span', { class: 'dot on' }), 'code on ', h('b', {}, p.host), p.repo ? ' · ' + p.repo : '') : null,
+    p ? h('span', { class: 'pill' }, 'agent ', h('b', {}, p.settings.FACTORY_AGENT || 'not set')) : null, extra || null));
+}
+
+function overview() {
+  const runs = projRuns().filter((r) => r.type === 'run');
+  const week = Date.now() - 7 * 864e5;
+  const recent = runs.filter((r) => new Date(r.started) > week).map((r) => [r, analyze(r)]);
+  const kpi = (cls, label, val) => h('div', { class: 'kpi ' + cls }, h('span', {}, label), h('b', {}, val));
+  const cur = runs[0];
+  const byAgent = {};
+  for (const [, a] of recent) for (const u of a.usage) if (u.phase !== 'total') byAgent[u.phase] = (byAgent[u.phase] || 0) + u.cost;
+  const maxC = Math.max(0.0001, ...Object.values(byAgent));
+  const names = { plan: 'Planner', code: 'Builder', review: 'Reviewers', docs: 'Docs writer' };
+  return [
+    topbar('Overview'),
+    !proj() ? h('div', { class: 'empty' }, 'Add a project first under Projects.') : null,
+    !proj() ? null : !proj().configured ? h('div', { class: 'action' }, h('p', {}, h('b', {}, 'This project is not set up yet.')), h('a', { href: '#/settings' }, 'Open Settings')) : null,
+    h('div', { class: 'kpis' },
+      kpi('', 'Active runs', recent.filter(([r]) => r.running).length),
+      kpi('amber', 'Waiting for you', recent.filter(([, a]) => a.outcome === 'waiting').length),
+      kpi('green', 'Completed, 7 days', recent.filter(([, a]) => a.outcome === 'done').length),
+      kpi('red', 'Failed, 7 days', recent.filter(([, a]) => a.outcome === 'failed').length),
+      kpi('violet', 'Cost, 7 days', money(recent.reduce((s, [, a]) => s + a.cost, 0)))),
+    cur ? currentRun(cur) : h('div', { class: 'card' }, h('div', { class: 'empty' }, 'No runs for this project yet. ', h('a', { href: '#/new' }, 'Start one.'))),
+    h('div', { class: 'grid2' },
+      h('div', { class: 'card' }, h('h2', {}, 'Other runs'), runsTable(runs.slice(1, 8), false)),
+      h('div', { class: 'card' }, h('h2', {}, 'Cost by agent, 7 days'),
+        Object.keys(byAgent).length ? h('div', { class: 'bars' }, Object.entries(byAgent).map(([k, v]) => h('div', {}, h('span', {}, names[k] || k), h('i', { style: `width:${Math.max(4, v / maxC * 100)}%` }), h('em', {}, money(v)))))
+          : h('p', { class: 'sub' }, 'Measured for Claude Code runs. Other agents do not report usage.'))),
+  ];
+}
+
+function currentRun(r) {
+  const a = analyze(r);
+  return [
+    h('div', { class: 'card' },
+      h('div', { class: 'runhead' },
+        h('div', {}, h('h2', {}, titleOf(r)), h('div', { class: 'sub' }, r.project.split(/[\\/]/).pop(), ' · ', h('span', { class: 'mono' }, r.id.slice(-4).toUpperCase()), ' · ', a.label, ' · ', ago(r.started))),
+        h('div', { class: 'row', style: 'margin:0' }, statusPill(a), h('button', { class: 'ghost', onclick: () => { location.hash = '#/run/' + r.id; } }, 'Open run'))),
+      actions(r, a), stageCards(a)),
+    h('div', { class: 'grid2' }, h('div', { class: 'card' }, h('h2', {}, 'Agent activity'), activity(r)), h('div', { class: 'card' }, h('h2', {}, 'Output'), output(r))),
+    h('div', { style: 'height:18px' }),
+  ];
+}
+
+function newRequest() {
+  const p = proj();
+  if (!p) return [topbar('New request'), h('div', { class: 'empty' }, 'Add a project first under Projects.')];
+  const ta = h('textarea', { id: 'work', placeholder: 'e.g. Add rate limiting to the OTP resend endpoint' });
+  const chips = h('div', { class: 'chips' }, h('span', { class: 'sub' }, 'Loading open issues…'));
+  api('/api/tickets?project=' + P).then((t) => {
+    chips.replaceChildren(...(t.tickets.length ? t.tickets.map((x) => {
+      const tag = x.labels.find((l) => /^factory:/.test(l));
+      return h('button', { class: 'chip', type: 'button', onclick: () => { ta.value = x.ref; ta.focus(); } }, '#' + x.ref + ' ' + x.title, tag ? h('span', { class: 'tag' }, tag.slice(8)) : null);
+    }) : [h('span', { class: 'sub' }, t.message || 'No open GitHub issues to pick from.')]));
+  }).catch(() => chips.replaceChildren());
+  return [topbar('New request'),
+    h('div', { class: 'card' },
+      h('h2', {}, 'What should the factory do?'),
+      h('label', { for: 'work', class: 'hint' }, 'A ticket (12, PROJ-123, ado:4521), a requirement file (docs/spec.md), or just describe it. A description is split into tickets for you to approve first.'),
+      h('div', { style: 'height:8px' }), ta,
+      h('div', { class: 'row' }, h('button', { onclick: () => {
+        const w = ta.value.trim();
+        if (!w) return toast('Type a ticket or describe what you want.');
+        start('/api/run', { project: P, work: w });
+      } }, 'Run the factory'), !p.configured ? h('span', { class: 'hint' }, 'Set up this project in Settings first.') : null)),
+    h('div', { class: 'card' }, h('h2', {}, 'Or pick an open issue'), chips),
+    h('div', { class: 'card' }, h('h2', {}, 'How a run goes'),
+      h('p', { class: 'sub' }, 'Planner → Builder (failing tests first, then code) → three reviewers (code, security, UX) in a fresh session; blocking findings go back to the builder, at most twice → your tests rerun on a clean checkout → a pull request. Features stop after the plan for your approval; unclear tickets come back with questions.'))];
+}
+
+function runsView() { return [topbar('Runs'), h('div', { class: 'card' }, runsTable(S.runs, true))]; }
+
+function runView(id) {
+  const box = h('div', {}, h('p', { class: 'sub' }, 'Loading…'));
+  const load = async () => {
+    try {
+      const r = await api('/api/runs/' + id);
+      if (r.running) detail = id; else detail = null;
+      if (!r.running && chain[id] !== undefined) { // approve-plan finished: build it
+        const ref = chain[id]; delete chain[id];
+        if (r.exit === 0) { const pi = S.projects.findIndex((x) => x.path === r.project); start('/api/run', { project: pi, work: ref }); return; }
+      }
+      const a = analyze(r);
+      const log = h('pre', { class: 'log' }, r.log);
+      box.replaceChildren(
+        h('div', { class: 'card' }, h('div', { class: 'runhead' },
+          h('div', {}, h('h2', {}, titleOf(r)), h('div', { class: 'sub' }, r.project, ' · started ', ago(r.started), a.kind ? ' · ' + a.kind : '', a.phases.length ? ' · ' + a.phases.join(' → ') : '')),
+          statusPill(a)), actions(r, a), r.type === 'run' ? stageCards(a) : null),
+        findingsCard(a), usageCard(a),
+        h('div', { class: 'card' }, h('h2', {}, 'Full log'), log));
+      log.scrollTop = log.scrollHeight;
+    } catch (e) { box.replaceChildren(h('div', { class: 'empty' }, e.message)); }
+  };
+  runView.load = load; load();
+  return [topbar('Run'), box];
+}
+
+function settingsForm(fields, note, submitLabel) {
+  const p = proj();
+  const inputs = {};
+  const field = (f) => {
+    const id = 'f_' + f.k;
+    let el;
+    if (f.options) el = h('select', { id }, f.options.map(([v, t]) => h('option', { value: v, selected: (p.settings[f.k] || f.def) === v }, t)));
+    else el = h('input', { id, type: f.secret ? 'password' : 'text', autocomplete: 'off', value: f.secret ? '' : p.settings[f.k] || '', placeholder: f.secret ? (p.secretsSet[f.k] ? 'saved (leave empty to keep)' : '') : f.ph || '' });
+    inputs[f.k] = el;
+    return h('div', { class: f.full ? 'full' : '' }, h('label', { for: id }, f.label, f.hint ? h('span', { class: 'hint' }, ' ' + f.hint) : null), el);
+  };
+  const form = h('form', { class: 'form' }, fields.map(field), h('p', { class: 'hint full' }, note),
+    h('div', { class: 'full row' }, h('button', { type: 'submit' }, submitLabel)));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const body = { project: P };
+    for (const [k, el] of Object.entries(inputs)) body[k] = el.value;
+    start('/api/setup', body);
+  };
+  return { form, inputs };
+}
+
+function settingsView() {
+  const p = proj();
+  if (!p) return [topbar('Settings'), h('div', { class: 'empty' }, 'Add a project first under Projects.')];
+  const agent = p.settings.FACTORY_AGENT || 'claude';
+  const tracker = p.settings.FACTORY_TRACKER || (p.host === 'github' ? 'github' : p.host === 'azure' ? 'ado' : 'none');
+  const fields = [
+    { k: 'FACTORY_AGENT', label: 'Coding agent', def: agent, options: [['claude', 'Claude Code'], ['opencode', 'OpenCode (any model)'], ['codex', 'OpenAI Codex'], ['antigravity', 'Google Antigravity']] },
+    { k: 'FACTORY_MODEL', label: 'Default model', hint: 'empty: the agent’s default' },
+    { k: 'FACTORY_INSTALL_CMD', label: 'Install command', hint: 'run on a fresh copy before tests', ph: 'empty: guessed from your repo' },
+    { k: 'FACTORY_TEST_CMD', label: 'Test command', hint: 'must pass before any PR', ph: 'empty: guessed from your repo' },
+    { k: 'FACTORY_TRACKER', label: 'Where your tickets live', def: tracker, options: [['github', 'GitHub issues'], ['jira', 'Jira'], ['ado', 'Azure Boards'], ['none', 'Nowhere (I type requests)']] },
+    { k: KEY_FOR[agent], label: KEY_FOR[agent], hint: 'empty if you are signed in to the agent', secret: true },
+  ];
+  if (tracker === 'jira') fields.push({ k: 'FACTORY_JIRA_URL', label: 'Jira address', ph: 'https://yourcompany.atlassian.net' }, { k: 'FACTORY_JIRA_PROJECT', label: 'Jira project key', ph: 'PROJ' }, { k: 'JIRA_EMAIL', label: 'Jira email', secret: true }, { k: 'JIRA_API_TOKEN', label: 'Jira API token', secret: true });
+  if (tracker === 'ado') fields.push({ k: 'FACTORY_ADO_ORG', label: 'Azure DevOps organization' }, { k: 'FACTORY_ADO_PROJECT', label: 'Azure DevOps project' });
+  if (tracker === 'ado' || p.host === 'azure') fields.push({ k: 'AZURE_DEVOPS_PAT', label: 'Azure DevOps token', hint: 'Work Items and Code: read & write', secret: true });
+  if (p.host === 'bitbucket') fields.push({ k: 'BITBUCKET_USER', label: 'Bitbucket login email', secret: true }, { k: 'BITBUCKET_TOKEN', label: 'Bitbucket API token', secret: true });
+  const { form, inputs } = settingsForm(fields, 'Settings go to .agent-factory.env in the repo (no secrets; commit it). Keys and tokens stay on this computer in ~/.agent-factory/credentials.', 'Save settings');
+  inputs.FACTORY_AGENT.onchange = inputs.FACTORY_TRACKER.onchange = () => {
+    p.settings.FACTORY_AGENT = inputs.FACTORY_AGENT.value; p.settings.FACTORY_TRACKER = inputs.FACTORY_TRACKER.value; route();
+  };
+  return [topbar('Settings'), h('div', { class: 'card' }, h('h2', {}, p.name), h('p', { class: 'sub mono' }, p.path), form)];
+}
+
+function agentsView() {
+  const p = proj();
+  if (!p) return [topbar('Agents & models'), h('div', { class: 'empty' }, 'Add a project first under Projects.')];
+  const def = p.settings.FACTORY_MODEL || 'agent default';
+  const fields = [
+    { k: 'FACTORY_MODEL_BIG', label: 'Planner', hint: 'reads the ticket, writes the plan or the ticket breakdown', ph: def },
+    { k: 'FACTORY_MODEL_CODE', label: 'Builder', hint: 'failing tests, code, fix rounds', ph: def },
+    { k: 'FACTORY_MODEL_REVIEW', label: 'Reviewers', hint: 'code, security and UX review in a fresh session', ph: p.settings.FACTORY_MODEL_BIG || def },
+    { k: 'FACTORY_MODEL_SMALL', label: 'Docs writer', hint: 'PR title and description', ph: def },
+    { k: 'FACTORY_MAX_FIX_ROUNDS', label: 'Review fix rounds', hint: 'times blocking findings go back to the builder', ph: '2' },
+  ];
+  const { form } = settingsForm(fields, 'Empty means the default model. For Claude Code use opus, sonnet or haiku; for OpenCode a provider/model id.', 'Save models');
+  const pipeline = [['Planner', 'Reads the ticket; plans the change, or asks numbered questions when it is unclear.'], ['Builder', 'Writes failing tests first, then the code, and runs your tests.'],
+    ['Code reviewer', 'Correctness, test evidence, regressions (merge-reviewer).'], ['Security reviewer', 'Injection, access control, auth and OTP handling, secrets, crypto.'],
+    ['UX reviewer', 'Accessibility, states, consistency with your components; only for user-facing changes.'], ['Docs writer', 'The pull request title and description, with the review attached.']];
+  return [topbar('Agents & models'),
+    h('div', { class: 'card' }, h('h2', {}, 'The agents in a run'), h('table', {}, h('tbody', {}, pipeline.map(([n, d]) => h('tr', {}, h('td', {}, h('b', {}, n)), h('td', { class: 'sub' }, d)))))),
+    h('div', { class: 'card' }, h('h2', {}, 'Model per agent'), form)];
+}
+
+function projectsView() {
+  const inp = h('input', { id: 'newp', placeholder: 'C:\\Users\\you\\Documents\\my-repo' });
+  return [topbar('Projects'),
+    h('div', { class: 'card' }, h('h2', {}, 'Your projects'),
+      S.projects.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Project'), h('th', {}, 'Code on'), h('th', {}, 'Agent'), h('th', {}, 'Set up'), h('th'))),
+        h('tbody', {}, S.projects.map((p, i) => h('tr', {}, h('td', {}, h('b', {}, p.name), h('div', { class: 'sub mono' }, p.path)), h('td', {}, p.host, p.repo ? h('div', { class: 'sub' }, p.repo) : null),
+          h('td', {}, p.settings.FACTORY_AGENT || '–'), h('td', {}, p.configured ? h('span', { class: 'st done' }, 'Yes') : h('span', { class: 'st waiting' }, 'No')),
+          h('td', {}, h('button', { class: 'ghost', onclick: () => { P = i; localStorage.setItem('af-project', i); location.hash = '#/overview'; } }, 'Open'))))))
+        : h('div', { class: 'empty' }, 'No projects yet.')),
+    h('div', { class: 'card' }, h('h2', {}, 'Add a project'), h('label', { for: 'newp', class: 'hint' }, 'The folder of a git repository on this computer.'), h('div', { style: 'height:8px' }), inp,
+      h('div', { class: 'row' }, h('button', { onclick: async () => {
+        try { await api('/api/projects', { path: inp.value.trim() }); await refresh(); P = S.projects.length - 1; localStorage.setItem('af-project', P); location.hash = '#/settings'; } catch (e) { toast(e.message); }
+      } }, 'Add project')))];
+}
+
+// ---------- routing and polling ----------
 async function start(path, body) {
-  error();
-  try { await api(path, body); then = null; poll(); } catch (e) { error(e); }
+  try { const j = await api(path, body); location.hash = '#/run/' + j.run; } catch (e) { toast(e.message); }
+}
+async function route() {
+  clearTimeout(timer);
+  const [, view, id] = (location.hash || '#/overview').split('/');
+  const here = '#/' + (view === 'run' ? 'runs' : view || 'overview');
+  for (const a of document.querySelectorAll('nav a')) {
+    if (a.getAttribute('href') === here) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  try { await refresh(); } catch (e) { toast(e.message); }
+  const views = { overview, new: newRequest, runs: runsView, agents: agentsView, projects: projectsView, settings: settingsView };
+  const m = $('main');
+  if (view === 'run' && id) m.replaceChildren(...runView(id).flat());
+  else m.replaceChildren(...(views[view] || overview)().flat().filter(Boolean));
+  poll();
 }
 function poll() {
-  clearInterval(timer);
-  const tick = async () => {
-    const { job } = await api('/api/job').catch(() => ({}));
-    if (!job) return;
-    render(job);
-    if (!job.running) {
-      clearInterval(timer);
-      if (then && job.exit === 0) { const next = then; then = null; await api('/api/run', { work: next }).catch(error); poll(); return; }
-      then = null;
-      load().catch(error);
-    }
-  };
-  tick(); timer = setInterval(tick, 1500);
+  clearTimeout(timer);
+  const anyRunning = S.runs.some((r) => r.running) || detail;
+  timer = setTimeout(async () => {
+    // Never redraw under someone typing (answers, settings).
+    const f = document.activeElement;
+    if (f && (f.tagName === 'TEXTAREA' || f.tagName === 'INPUT' || f.tagName === 'SELECT') || ($('answers') && $('answers').value)) { poll(); return; }
+    const [, view, id] = (location.hash || '#/overview').split('/');
+    if (view === 'run' && id && runView.load) { await runView.load(); try { await refresh(); } catch { /* shown next time */ } poll(); return; }
+    if (view === 'overview' || view === 'runs' || !view) { route(); return; }
+    poll();
+  }, anyRunning ? 2000 : 15000);
 }
-
-function el(tag, text, attrs) { const e = document.createElement(tag); if (text) e.textContent = text; Object.assign(e, attrs || {}); return e; }
-
-function render(job) {
-  $('jobBox').hidden = false;
-  $('jobTitle').textContent = job.title;
-  const pre = $('log'), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
-  pre.textContent = job.log;
-  if (atEnd) pre.scrollTop = pre.scrollHeight;
-  const st = $('status');
-  st.className = 'status ' + (job.running ? '' : job.exit === 0 ? 'ok' : 'bad');
-  st.textContent = job.waiting ? 'Waiting for you' : job.running ? 'Working… (this can take several minutes)' : job.exit === 0 ? 'Finished' : 'Stopped with an error';
-  $('run').disabled = $('save').disabled = job.running;
-
-  const a = $('actions');
-  a.replaceChildren();
-  const log = job.log;
-  if (job.waiting) {
-    const q = (log.match(/factory: waiting for approval: (.*)\s*$/) || [])[1];
-    a.append(el('p', (q || 'Create these tickets?') + ' Read the proposed tickets in the log below.'));
-    a.append(el('button', 'Yes, create them', { onclick: () => api('/api/answer', { yes: true }).catch(error) }));
-    a.append(el('button', 'No', { className: 'plain', onclick: () => api('/api/answer', { yes: false }).catch(error) }));
-    return;
-  }
-  if (job.running) return;
-  const prs = [...new Set(log.match(/https?:\/\/[^\s)"']+\/(?:pull|pullrequest|pull-requests)\/\d+/g) || [])];
-  for (const u of prs) {
-    const p = el('p', 'Pull request ready for your review: ');
-    p.append(el('a', u, { href: u, target: '_blank', rel: 'noopener' }));
-    a.append(p);
-  }
-  const builds = [...log.matchAll(/^ {2}factory run (.+)$/gm)].map((m) => m[1].trim());
-  if (builds.length) {
-    a.append(el('p', 'Tickets created. Build them in order (merge each PR before building a ticket that depends on it):'));
-    for (const r of builds) a.append(el('button', 'Build ' + r, { className: 'plain', onclick: () => start('/api/run', { work: r }) }));
-  }
-  const plan = log.match(/^factory: (github|jira|ado) (\S+): feature \(plan\)/m);
-  if (plan && job.exit === 0 && !prs.length) {
-    const ref = plan[1] === 'github' ? plan[2] : plan[1] + ':' + plan[2];
-    const p = el('p', 'The factory posted a plan on the ticket. Read it there; if it is right, approve it and the factory builds it.');
-    if (plan[1] === 'github' && info.repo) { p.append(' '); p.append(el('a', 'Open the ticket', { href: 'https://github.com/' + info.repo + '/issues/' + plan[2], target: '_blank', rel: 'noopener' })); }
-    a.append(p);
-    a.append(el('button', 'Approve plan and build', { onclick: async () => { await start('/api/approve-plan', { work: ref }); then = ref; } }));
-  }
-  if (job.exit !== 0) a.append(el('p', 'Something went wrong. The last lines of the log say why.', { className: 'bad' }));
-  else if (!prs.length && !builds.length && !plan && !/factory: (not approved|plan approved)/.test(log) && job.title !== 'Saving settings') {
-    a.append(el('p', 'No pull request this time: the factory handed the work back with an explanation on the ticket (or in the log).'));
-  }
-  if (job.title === 'Saving settings' && job.exit === 0) a.append(el('p', 'Settings saved. Now tell the factory what to do.', { className: 'ok' }));
-}
-
-$('FACTORY_TRACKER').onchange = showFields;
-$('FACTORY_AGENT').onchange = showFields;
-$('setupForm').onsubmit = (e) => {
-  e.preventDefault();
-  const body = {};
-  for (const k of [...SETTINGS, ...SECRETS]) body[k] = $(k).value;
-  body[KEY_FOR[$('FACTORY_AGENT').value]] = $('KEY').value;
-  for (const k of [...SECRETS, 'KEY']) $(k).value = '';
-  start('/api/setup', body);
-};
-$('run').onclick = () => {
-  const work = $('work').value.trim();
-  if (!work) return error(new Error('Type a ticket or describe what you want.'));
-  start('/api/run', { work });
-};
-load().catch(error);
+window.addEventListener('hashchange', route);
+route();
 </script>
 </body>
 </html>

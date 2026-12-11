@@ -1,5 +1,6 @@
-// Tests local/studio.js (`factory ui`) on a throwaway repo: the page, settings saved through
-// init.sh without leaking keys, the write guards, and one run. Run: node tests/studio.test.js
+// Tests local/studio.js (`factory ui`) on throwaway repos: the page, projects, settings saved
+// through init.sh without leaking keys, the write guards, runs kept across a restart, answers
+// and stop. Run: node tests/studio.test.js
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
@@ -17,7 +18,7 @@ async function test(name, fn) {
 // Raw POST so a test can set Host, Origin and the page header.
 function post(port, route, body, headers) {
   return new Promise((resolve, reject) => {
-    const data = typeof body === 'string' ? body : JSON.stringify(body);
+    const data = JSON.stringify(body);
     const req = http.request({ host: '127.0.0.1', port, path: route, method: 'POST', headers: {
       'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data),
       Host: `127.0.0.1:${port}`, 'X-Agent-Factory': '1', ...headers,
@@ -30,79 +31,114 @@ function post(port, route, body, headers) {
   });
 }
 
-(async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-'));
-  const repo = path.join(dir, 'repo');
-  fs.mkdirSync(repo);
-  const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-'));
+const home = path.join(dir, 'home');
+function repo(name, remote) {
+  const r = path.join(dir, name);
+  fs.mkdirSync(r);
+  const git = (...a) => execFileSync('git', a, { cwd: r, stdio: 'ignore' });
   git('init', '-q', '-b', 'main');
-  git('remote', 'add', 'origin', 'https://github.com/o/r.git');
-  fs.writeFileSync(path.join(repo, 'pyproject.toml'), '');
-  const creds = path.join(dir, 'home', 'credentials');
-
+  if (remote) git('remote', 'add', 'origin', remote);
+  fs.writeFileSync(path.join(r, 'pyproject.toml'), '');
+  return r;
+}
+function startConsole(cwd, env) {
   const p = spawn(process.execPath, [path.join(root, 'local/studio.js')], {
-    cwd: repo, env: { ...process.env, PORT: '0', FACTORY_NO_BROWSER: '1', FACTORY_CREDENTIALS: creds, ANTHROPIC_API_KEY: '' },
+    cwd, env: { ...process.env, PORT: '0', FACTORY_NO_BROWSER: '1', FACTORY_HOME: home, ANTHROPIC_API_KEY: '', ...env },
   });
-  const port = await new Promise((resolve, reject) => {
-    p.stdout.on('data', (d) => { const m = /localhost:(\d+)\//.exec(String(d)); if (m) resolve(Number(m[1])); });
+  return new Promise((resolve, reject) => {
+    p.stdout.on('data', (d) => { const m = /localhost:(\d+)\//.exec(String(d)); if (m) resolve({ p, port: Number(m[1]) }); });
     p.on('error', reject);
     p.on('exit', () => reject(new Error('studio.js exited')));
   });
+}
+
+(async () => {
+  const a = repo('otp', 'https://github.com/o/r.git');
+  const b = repo('other', 'https://dev.azure.com/org/proj/_git/other');
+  let { p, port } = await startConsole(a);
   const get = (u) => fetch(`http://127.0.0.1:${port}${u}`).then((r) => r.json());
-  const waitJob = async () => {
+  const waitRun = async (id) => {
     for (let i = 0; i < 150; i++) {
-      const { job } = await get('/api/job');
-      if (job && !job.running) return job;
-      await new Promise((r) => setTimeout(r, 200));
+      const r = await get('/api/runs/' + id);
+      if (!r.running) return r;
+      await new Promise((res) => setTimeout(res, 200));
     }
-    throw new Error('job did not finish');
+    throw new Error('run did not finish');
   };
 
   console.log('local/studio.js');
-  await test('page and state: repo, GitHub host, not set up yet', async () => {
-    assert.match(await (await fetch(`http://127.0.0.1:${port}/`)).text(), /What should the factory do/);
+  await test('page, and the repo it started in is a project', async () => {
+    assert.match(await (await fetch(`http://127.0.0.1:${port}/`)).text(), /Software Factory/);
     const s = await get('/api/state');
-    assert.strictEqual(s.host, 'github');
-    assert.strictEqual(s.repo, 'o/r');
-    assert.strictEqual(s.configured, false);
+    assert.strictEqual(s.projects.length, 1);
+    assert.strictEqual(s.projects[0].host, 'github');
+    assert.strictEqual(s.projects[0].repo, 'o/r');
+    assert.strictEqual(s.projects[0].configured, false);
+  });
+
+  await test('add a project by folder; a non-repo folder is refused', async () => {
+    assert.strictEqual((await post(port, '/api/projects', { path: path.join(b, '.git', '..') })).status, 200);
+    assert.strictEqual((await post(port, '/api/projects', { path: os.tmpdir() })).status, 400);
+    const s = await get('/api/state');
+    assert.deepStrictEqual(s.projects.map((x) => x.host), ['github', 'azure']);
   });
 
   await test('writes need the page header, our Host and our Origin', async () => {
-    assert.strictEqual((await post(port, '/api/run', { work: '1' }, { 'X-Agent-Factory': '' })).status, 403);
-    assert.strictEqual((await post(port, '/api/run', { work: '1' }, { Host: 'evil.example' })).status, 403);
-    assert.strictEqual((await post(port, '/api/run', { work: '1' }, { Origin: 'http://evil.example' })).status, 403);
+    assert.strictEqual((await post(port, '/api/run', { project: 0, work: '1' }, { 'X-Agent-Factory': '' })).status, 403);
+    assert.strictEqual((await post(port, '/api/run', { project: 0, work: '1' }, { Host: 'evil.example' })).status, 403);
+    assert.strictEqual((await post(port, '/api/run', { project: 0, work: '1' }, { Origin: 'http://evil.example' })).status, 403);
+    assert.strictEqual((await post(port, '/api/projects', { path: b }, { Origin: 'http://evil.example' })).status, 403);
   });
 
-  await test('setup: a multi-line value is refused', async () => {
-    const r = await post(port, '/api/setup', { FACTORY_TEST_CMD: 'pytest\nrm -rf /' });
-    assert.strictEqual(r.status, 400);
+  await test('setup: a multi-line value or an unknown project is refused', async () => {
+    assert.strictEqual((await post(port, '/api/setup', { project: 0, FACTORY_TEST_CMD: 'pytest\nrm -rf /' })).status, 400);
+    assert.strictEqual((await post(port, '/api/setup', { project: 9, FACTORY_TEST_CMD: 'pytest' })).status, 400);
   });
 
-  await test('setup: settings in the repo file, the key only in credentials, never sent back', async () => {
-    const r = await post(port, '/api/setup', { FACTORY_AGENT: 'claude', FACTORY_TEST_CMD: 'pytest -q', FACTORY_TRACKER: 'none', ANTHROPIC_API_KEY: 'sk-secret-1' });
+  await test('setup: settings and models in the repo file, the key only in credentials, never sent back', async () => {
+    const r = await post(port, '/api/setup', { project: 0, FACTORY_AGENT: 'claude', FACTORY_TEST_CMD: 'pytest -q', FACTORY_TRACKER: 'none',
+      FACTORY_MODEL_REVIEW: 'opus', FACTORY_MAX_FIX_ROUNDS: '3', ANTHROPIC_API_KEY: 'sk-secret-1' });
     assert.strictEqual(r.status, 200);
-    const job = await waitJob();
-    assert.strictEqual(job.exit, 0, job.log);
-    const env = fs.readFileSync(path.join(repo, '.agent-factory.env'), 'utf8');
+    const run = await waitRun(r.body.run);
+    assert.strictEqual(run.exit, 0, run.log);
+    const env = fs.readFileSync(path.join(a, '.agent-factory.env'), 'utf8');
     assert.match(env, /^FACTORY_TEST_CMD=pytest -q$/m);
+    assert.match(env, /^FACTORY_MODEL_REVIEW=opus$/m);
+    assert.match(env, /^FACTORY_MAX_FIX_ROUNDS=3$/m);
     assert.doesNotMatch(env, /sk-secret/);
-    assert.match(fs.readFileSync(creds, 'utf8'), /^ANTHROPIC_API_KEY=sk-secret-1$/m);
+    assert.match(fs.readFileSync(path.join(home, 'credentials'), 'utf8'), /^ANTHROPIC_API_KEY=sk-secret-1$/m);
     const s = await fetch(`http://127.0.0.1:${port}/api/state`).then((x) => x.text());
     assert.doesNotMatch(s, /sk-secret/);
-    assert.strictEqual(JSON.parse(s).secretsSet.ANTHROPIC_API_KEY, true);
+    assert.strictEqual(JSON.parse(s).projects[0].secretsSet.ANTHROPIC_API_KEY, true);
+    assert.strictEqual(JSON.parse(s).projects[0].settings.FACTORY_MODEL_REVIEW, 'opus');
   });
 
-  await test('run: starts run-local.sh and shows its output; nothing waits for approval', async () => {
-    assert.strictEqual((await post(port, '/api/run', { work: '--help' })).status, 400);
-    assert.strictEqual((await post(port, '/api/run', { work: 'nonsense' })).status, 200);
-    const job = await waitJob();
-    assert.notStrictEqual(job.exit, 0);
-    assert.match(job.log, /factory: /);
-    assert.strictEqual((await post(port, '/api/answer', { yes: true })).status, 409);
+  let runId;
+  await test('run: starts run-local.sh in that project, shows its output; nothing to approve or stop after', async () => {
+    assert.strictEqual((await post(port, '/api/run', { project: 0, work: '--help' })).status, 400);
+    const r = await post(port, '/api/run', { project: 0, work: 'nonsense', answers: 'three per ten minutes' });
+    assert.strictEqual(r.status, 200);
+    runId = r.body.run;
+    const run = await waitRun(runId);
+    assert.notStrictEqual(run.exit, 0);
+    assert.match(run.log, /factory: /);
+    assert.strictEqual(path.resolve(run.project).toLowerCase(), path.resolve(a).toLowerCase());
+    assert.strictEqual((await post(port, '/api/answer', { run: runId, yes: true })).status, 409);
+    assert.strictEqual((await post(port, '/api/stop', { run: runId })).status, 409);
   });
 
-  p.kill();
-  fs.rmSync(dir, { recursive: true, force: true });
+  await test('runs are kept: listed after the console restarts', async () => {
+    await new Promise((res) => { p.on('exit', res); p.kill(); });
+    ({ p, port } = await startConsole(dir));
+    const s = await get('/api/state');
+    assert.ok(s.runs.some((r) => r.id === runId && r.title === 'nonsense'), 'run kept');
+    assert.strictEqual(s.projects.length, 2, 'projects kept');
+    assert.match((await get('/api/runs/' + runId)).log, /factory: /);
+  });
+
+  await new Promise((res) => { p.on('exit', res); p.kill(); });
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   console.log(fails ? `${fails} failed` : 'all passed');
   process.exit(fails ? 1 : 0);
 })();

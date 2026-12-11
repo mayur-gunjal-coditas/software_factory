@@ -64,6 +64,12 @@ case "$host" in github) t=github ;; azure) t=ado ;; *) t=none ;; esac
 ask FACTORY_TRACKER "Where tickets live: github, jira, ado or none" "$t"
 
 settings=(FACTORY_AGENT FACTORY_MODEL FACTORY_TEST_CMD FACTORY_INSTALL_CMD FACTORY_TRACKER)
+# Advanced, not asked: a model per agent and the review fix rounds, from the environment
+# (`factory ui` settings) or kept from the saved file.
+for k in FACTORY_MODEL_BIG FACTORY_MODEL_CODE FACTORY_MODEL_REVIEW FACTORY_MODEL_SMALL FACTORY_MAX_FIX_ROUNDS; do
+  v="${!k:-$(saved "$k" .agent-factory.env)}"
+  if [ -n "$v" ]; then printf -v "$k" '%s' "$v"; settings+=("$k"); fi
+done
 secrets=()
 case "$FACTORY_TRACKER" in
   github|none) ;;

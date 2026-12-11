@@ -9,10 +9,12 @@ It also takes work from **Jira**, **Azure Boards**, a requirement document or
 a plain sentence, and opens the pull request on **GitHub**, **Azure Repos** or
 **Bitbucket**, whichever your `origin` remote points at:
 
-The easiest way: run `factory ui` inside your repo. A page opens in your
-browser where you fill in the settings once, type a ticket or a request,
-click **Run**, and approve tickets and plans with a button. The same from the
-terminal:
+The easiest way: run `factory ui` inside your repo. The factory console opens
+in your browser: set up each project once, type a ticket or a request, click
+**Run**, and watch it move through Planner, Builder, Reviewers (code,
+security, UX), Tests and Pull request. Approve tickets and plans, answer the
+agent's questions, and see review findings and cost per agent, all with
+buttons. Every run is kept. The same from the terminal:
 
 ```bash
 factory init                                  # answer a few questions, once
@@ -410,7 +412,9 @@ an approved plan.
 | Path | What it is |
 |---|---|
 | [bin/factory](bin/factory) | The `factory` command: `ui`, `init`, `run`, `approve`, `update` |
-| [local/studio.js](local/studio.js), [local/studio.html](local/studio.html) | `factory ui`: setup, run and approve from your browser; tested by [tests/studio.test.js](tests/studio.test.js) |
+| [local/studio.js](local/studio.js), [local/studio.html](local/studio.html) | `factory ui`: the factory console (projects, runs with live stages, approvals, answers, review findings, cost); tested by [tests/studio.test.js](tests/studio.test.js) |
+| [plugins/agent-factory/skills/review/](plugins/agent-factory/skills/review/SKILL.md), [agents/security-reviewer.md](plugins/agent-factory/agents/security-reviewer.md), [agents/ux-reviewer.md](plugins/agent-factory/agents/ux-reviewer.md) | The independent review phase: code, security and UX reviewers; blocking findings go back to the builder |
+| [scripts/lib/usage.js](scripts/lib/usage.js) | Tokens and cost per agent, from Claude Code's JSON output |
 | [scripts/init.sh](scripts/init.sh) | `factory init`: asks the questions, writes `.agent-factory.env` and `~/.agent-factory/credentials` |
 | [scripts/lib/tracker.js](scripts/lib/tracker.js) | Jira and Azure Boards: read a ticket, its approved plan, set status labels, comment, create tickets |
 | [scripts/lib/host.js](scripts/lib/host.js) | Reads the `origin` remote and opens the PR on Azure Repos or Bitbucket |

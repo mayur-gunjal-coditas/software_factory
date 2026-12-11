@@ -45,6 +45,7 @@ export AGENT="${FACTORY_AGENT:-opencode}"
 MODEL_PLAN="${FACTORY_MODEL_BIG:-${FACTORY_MODEL:-}}"
 MODEL_CODE="${FACTORY_MODEL_CODE:-${FACTORY_MODEL:-}}"
 MODEL_DOCS="${FACTORY_MODEL_SMALL:-${FACTORY_MODEL:-}}"
+MODEL_REVIEW="${FACTORY_MODEL_REVIEW:-$MODEL_PLAN}"
 TEST_CMD="${FACTORY_TEST_CMD:-npm test}"
 INSTALL_CMD="${FACTORY_INSTALL_CMD-}"
 if [ -z "${FACTORY_INSTALL_CMD+x}" ] && [ -f package-lock.json ]; then INSTALL_CMD="npm ci --ignore-scripts"; fi
@@ -115,6 +116,7 @@ cleanup() {
   # ${trees[@]+...}: bash 3.2 (macOS) treats an empty array as unset under set -u.
   for t in ${trees[@]+"${trees[@]}"}; do git worktree remove --force "$t" 2> /dev/null || true; done
   if [ -n "$branch" ]; then git branch -D "$branch" > /dev/null 2>&1 || true; fi  # pushed already, or never made
+  if [ -s "$work/usage.jsonl" ]; then node "$kit/scripts/lib/usage.js" total "$work/usage.jsonl" || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -149,10 +151,10 @@ case "$src" in
   text) kind=decompose; printf '# Requirement\n\n%s\n' "$ref" > "$work/issue.md" ;;
 esac
 case "$kind" in
-  feature) skill=add-feature; phases=plan; if [ "$stage" = build ]; then phases="code docs"; fi ;;
-  refactor) skill=refine-code; phases="plan code docs" ;;
+  feature) skill=add-feature; phases=plan; if [ "$stage" = build ]; then phases="code review docs"; fi ;;
+  refactor) skill=refine-code; phases="plan code review docs" ;;
   decompose) skill=decompose; phases=plan ;;
-  *) skill=fix-defect; phases="plan code docs" ;;
+  *) skill=fix-defect; phases="plan code review docs" ;;
 esac
 if [ -n "$branch" ] && git show-ref --verify --quiet "refs/heads/$branch"; then
   branch_left="$branch"; branch=""; die "a local branch $branch_left exists from an earlier run; delete it first"
@@ -170,6 +172,16 @@ mkdir -p .factory/kit
 cp -R "$kit/plugins" .factory/kit/
 exclude=$(git rev-parse --git-path info/exclude); mkdir -p "$(dirname "$exclude")"
 grep -qxF '.factory/' "$exclude" 2> /dev/null || echo '.factory/' >> "$exclude"
+# Answers to the agent's questions from an earlier run: part of the ticket now, and kept on it.
+if [ -n "${FACTORY_ANSWERS:-}" ]; then
+  printf '\n## Answers\n\n%s\n' "$FACTORY_ANSWERS" >> "$work/issue.md"
+  printf "Answers to the factory's questions:\n\n%s\n" "$FACTORY_ANSWERS" > "$work/answers.md"
+  case "$report_src" in
+    github) gh issue comment "$id" -R "$GITHUB_REPOSITORY" --body-file "$work/answers.md" > /dev/null ;;
+    jira|ado) node "$kit/scripts/lib/tracker.js" comment "$src" "$id" "$work/answers.md" ;;
+  esac
+  echo "factory: added your answers to the ticket"
+fi
 cp "$work/issue.md" .factory/issue.md
 if [ "$stage" = build ]; then
   # The approved plan. Only a plan you or the workflow posted counts: anyone can comment on a ticket.
@@ -186,27 +198,65 @@ if [ "$stage" = build ]; then
 fi
 [ "$kind" = decompose ] || install
 
-prompt="Read .factory/kit/plugins/agent-factory/skills/$skill/SKILL.md and follow it exactly. The ticket text is in .factory/issue.md. For the review step, read .factory/kit/plugins/agent-factory/agents/merge-reviewer.md and do that review yourself."
-phase() { # name, model
+# Claude may run git reads, the JS tools, Python test runners and the program of your test command.
+test_prog=${TEST_CMD%% *}
+claude_tools="Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git stash:*),Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(python:*),Bash(python3:*),Bash(pytest:*),Bash($test_prog:*)"
+phase() { # name, model, [extra instructions]
   [ -s .factory/stop.md ] && return 0
   case " $phases " in *" $1 "*) ;; *) return 0 ;; esac
+  local s="$skill" run="Run only the $1 phase. ${3:-}"
+  [ "$1" = review ] && s=review  # the review is its own skill, run by a fresh agent session
+  local prompt="Read .factory/kit/plugins/agent-factory/skills/$s/SKILL.md and follow it exactly. The ticket text is in .factory/issue.md. Agent files (merge-reviewer, security-reviewer, ux-reviewer) are in .factory/kit/plugins/agent-factory/agents/: when a step names one, read it and do that review yourself. $run"
   echo "factory: $1 phase on ${2:-default model}"
   # No GitHub token in the agent's environment; it hands off through .factory/ files as in Actions.
   case "$AGENT" in
-    opencode) env -u GH_TOKEN -u GITHUB_TOKEN opencode run --model "$2" --agent build --auto "$prompt Run only the $1 phase." ;;
-    claude) env -u GH_TOKEN -u GITHUB_TOKEN claude -p "Use the $skill skill from the agent-factory plugin. The ticket text is in .factory/issue.md. For the review step, use the merge-reviewer subagent. Run only the $1 phase." \
-        --plugin-dir .factory/kit/plugins/agent-factory --permission-mode dontAsk \
-        --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git stash:*),Bash(npm:*),Bash(npx:*),Bash(node:*)" \
-        --max-turns 80 --no-session-persistence ${2:+--model "$2"} ;;
-    codex) env -u GH_TOKEN -u GITHUB_TOKEN codex exec --full-auto ${2:+-m "$2"} "$prompt Run only the $1 phase." ;;
-    antigravity) env -u GH_TOKEN -u GITHUB_TOKEN agy -p "$prompt Run only the $1 phase." ${2:+--model "$2"} --dangerously-skip-permissions --print-timeout 20m ;;
+    opencode) env -u GH_TOKEN -u GITHUB_TOKEN opencode run --model "$2" --agent build --auto "$prompt" ;;
+    claude)
+      local st=0
+      env -u GH_TOKEN -u GITHUB_TOKEN claude -p "Use the $s skill from the agent-factory plugin. The ticket text is in .factory/issue.md. Use the plugin's reviewer subagents where a step names them. $run" \
+        --plugin-dir .factory/kit/plugins/agent-factory --permission-mode dontAsk --allowedTools "$claude_tools" \
+        --max-turns 80 --no-session-persistence --output-format json ${2:+--model "$2"} > "$work/phase.json" || st=$?
+      node "$kit/scripts/lib/usage.js" record "$1" "$work/usage.jsonl" < "$work/phase.json"
+      (exit "$st") ;;
+    codex) env -u GH_TOKEN -u GITHUB_TOKEN codex exec --full-auto ${2:+-m "$2"} "$prompt" ;;
+    antigravity) env -u GH_TOKEN -u GITHUB_TOKEN agy -p "$prompt" ${2:+--model "$2"} --dangerously-skip-permissions --print-timeout 20m ;;
   esac || echo "factory: the $1 phase exited with an error" >&2
+  [ "$AGENT" = claude ] || echo "factory: usage $1: not measured for this agent"
 }
-phase plan "$MODEL_PLAN"; phase code "$MODEL_CODE"; phase docs "$MODEL_DOCS"
+phase plan "$MODEL_PLAN"
+phase code "$MODEL_CODE"
+# Independent review; CRITICAL or HIGH findings go back to the builder, a bounded number of times.
+if [[ " $phases " == *" review "* ]] && [ ! -s .factory/stop.md ]; then
+  max="${FACTORY_MAX_FIX_ROUNDS:-2}"; [[ "$max" =~ ^[0-9]+$ ]] || max=2
+  round=0; prev=""
+  while :; do
+    rm -f .factory/findings.md
+    phase review "$MODEL_REVIEW"
+    if [ ! -s .factory/findings.md ]; then echo "factory: review: the reviewer wrote no findings file; continuing without it"; break; fi
+    blocking=$(sed -n 's/^Blocking: *\([0-9][0-9]*\).*/\1/p' .factory/findings.md | head -n 1)
+    blocking=${blocking:-0}
+    echo "factory: review: $blocking blocking"
+    sed 's/^/  | /' .factory/findings.md
+    [ "$blocking" -gt 0 ] || break
+    now=$(grep -E '^- \[(CRITICAL|HIGH)\]' .factory/findings.md | sort || true)
+    if [ "$round" -ge "$max" ] || [ "$now" = "$prev" ]; then
+      { echo "An independent review still found $blocking blocking problem(s) after $round fix round(s), so no pull request was opened."
+        echo; cat .factory/findings.md; } > .factory/stop.md
+      break
+    fi
+    prev="$now"; round=$((round + 1))
+    echo "factory: fixing review findings (round $round of $max)"
+    phase code "$MODEL_CODE" "Remediation round $round: your earlier changes are already in the working tree, so do not start over. Fix only the blocking findings in .factory/findings.md, rerun the tests, and update .factory/evidence.md."
+  done
+fi
+phase docs "$MODEL_DOCS"
+if [ -s .factory/findings.md ] && [ -s .factory/pr-body.md ]; then
+  { echo; echo "## Independent review"; echo; cat .factory/findings.md; } >> .factory/pr-body.md
+fi
 
 # --- A requirement: approve the breakdown, then create the tickets ---
 if [ "$kind" = decompose ]; then
-  if [ -s .factory/stop.md ]; then echo "factory: the agent stopped:"; cat .factory/stop.md; exit 0; fi
+  if [ -s .factory/stop.md ]; then echo "factory: handed back to a person:"; sed 's/^/  | /' .factory/stop.md; exit 0; fi
   [ -s .factory/tickets.md ] || die "the agent wrote no breakdown (.factory/tickets.md)"
   cp .factory/tickets.md "$work/tickets.md"
   mkdir "$work/t"
@@ -272,6 +322,7 @@ if [ ! -s .factory/stop.md ] && [ -s .factory/pr-title.txt ] && [ -n "$(git stat
   if bash -c "$TEST_CMD" > "$work/test.log" 2>&1; then verdict=pass; else verdict=fail; fi
   tail -n 20 "$work/test.log"
 fi
+echo "factory: tests: $verdict"
 
 # --- Publish, from another clean worktree, so test leftovers are never committed ---
 fresh publish
@@ -280,6 +331,7 @@ if [ ! -s .factory/stop.md ] && [ "$verdict" = fail ]; then
   { echo "The agent reported a result, but \`$TEST_CMD\` fails when rerun on a clean checkout, so no pull request was opened. Last lines:"
     echo; tail -n 30 "$work/test.log" | tail -c 3000 | sed 's/^/    /'; } > .factory/stop.md
 fi
+if [ -s .factory/stop.md ]; then echo "factory: handed back to a person:"; sed 's/^/  | /' .factory/stop.md; fi
 FACTORY_MODEL="$MODEL_CODE"
 if [ "$MODEL_PLAN" != "$MODEL_CODE" ] || [ "$MODEL_DOCS" != "$MODEL_CODE" ]; then
   FACTORY_MODEL="plan ${MODEL_PLAN:-default}, code ${MODEL_CODE:-default}, docs ${MODEL_DOCS:-default}"

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// `factory ui`: the factory in your browser, for the repo you start it in. Setup, run, approve.
-// It drives the same scripts as the CLI (init.sh, run-local.sh), one job at a time.
-// Local only: it listens on 127.0.0.1 and accepts changes only from its own page.
-// No dependencies. Node 18+.
+// `factory ui`: the factory console in your browser. Projects, setup, runs with live stages,
+// approvals, answers to the agent's questions, review findings, and token cost.
+// It drives the same scripts as the CLI (init.sh, run-local.sh): one run at a time per project.
+// Runs are kept in ~/.agent-factory/runs, projects in ~/.agent-factory/projects.json.
+// Local only: it listens on 127.0.0.1 and accepts changes only from its own page. Node 18+.
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -13,22 +14,24 @@ const { spawn, execFileSync, execFile } = require('child_process');
 const KIT = path.join(__dirname, '..');
 const BASH = process.env.FACTORY_BASH || 'bash';
 const PORT = Number(process.env.PORT || 8090);
-const CREDS = process.env.FACTORY_CREDENTIALS || path.join(os.homedir(), '.agent-factory', 'credentials');
+const HOME = process.env.FACTORY_HOME || path.join(os.homedir(), '.agent-factory');
+const CREDS = process.env.FACTORY_CREDENTIALS || path.join(HOME, 'credentials');
+const RUNS = path.join(HOME, 'runs');
+const PROJECTS = path.join(HOME, 'projects.json');
 const SETTINGS = ['FACTORY_AGENT', 'FACTORY_MODEL', 'FACTORY_TEST_CMD', 'FACTORY_INSTALL_CMD', 'FACTORY_TRACKER',
-  'FACTORY_JIRA_URL', 'FACTORY_JIRA_PROJECT', 'FACTORY_ADO_ORG', 'FACTORY_ADO_PROJECT'];
+  'FACTORY_JIRA_URL', 'FACTORY_JIRA_PROJECT', 'FACTORY_ADO_ORG', 'FACTORY_ADO_PROJECT',
+  'FACTORY_MODEL_BIG', 'FACTORY_MODEL_CODE', 'FACTORY_MODEL_REVIEW', 'FACTORY_MODEL_SMALL', 'FACTORY_MAX_FIX_ROUNDS'];
 const SECRETS = ['JIRA_EMAIL', 'JIRA_API_TOKEN', 'AZURE_DEVOPS_PAT', 'BITBUCKET_USER', 'BITBUCKET_TOKEN',
   'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY'];
-const LOG_MAX = 200000;
+const LOG_MAX = 400000;
 const slash = (p) => p.replace(/\\/g, '/'); // Git Bash on Windows reads C:/x paths, not C:\x
+fs.mkdirSync(RUNS, { recursive: true });
 
-let ROOT;
-try {
-  ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-} catch {
-  console.error('factory ui: run this inside the git repository the factory should work on');
-  process.exit(1);
-}
-
+const gitRoot = (dir) => {
+  try {
+    return path.resolve(execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+  } catch { return null; }
+};
 function readKv(file) {
   const out = {};
   if (!fs.existsSync(file)) return out;
@@ -39,38 +42,87 @@ function readKv(file) {
   return out;
 }
 
-function hostInfo() {
+// --- Projects: repo folders this console works on ---
+let projects = [];
+try { projects = JSON.parse(fs.readFileSync(PROJECTS, 'utf8')).filter((p) => typeof p === 'string'); } catch { /* none yet */ }
+const saveProjects = () => fs.writeFileSync(PROJECTS, JSON.stringify(projects, null, 2));
+function addProject(dir) {
+  const root = gitRoot(dir);
+  if (!root) return null;
+  if (!projects.includes(root)) { projects.push(root); saveProjects(); }
+  return root;
+}
+const here = gitRoot(process.cwd());
+if (here) addProject(here);
+
+function projectInfo(root) {
   let remote = '';
-  try { remote = execFileSync('git', ['-C', ROOT, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* no origin */ }
-  const [host, a, b] = execFileSync(process.execPath, [path.join(KIT, 'scripts/lib/host.js'), 'parse', remote], { encoding: 'utf8' }).trim().split('\t');
-  return { host, repo: host === 'github' ? a : a ? `${a}/${b}` : '' };
+  try { remote = execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* none */ }
+  let host = 'unknown', repo = '';
+  try {
+    const [h, a, b] = execFileSync(process.execPath, [path.join(KIT, 'scripts/lib/host.js'), 'parse', remote], { encoding: 'utf8' }).trim().split('\t');
+    host = h; repo = h === 'github' ? a : a ? `${a}/${b}` : '';
+  } catch { /* unknown */ }
+  const saved = readKv(path.join(root, '.agent-factory.env'));
+  const settings = {};
+  for (const k of SETTINGS) if (saved[k] !== undefined) settings[k] = saved[k];
+  const creds = readKv(CREDS);
+  const secretsSet = {}; // only whether each is set: secret values never leave this process
+  for (const k of SECRETS) secretsSet[k] = Boolean(creds[k] || process.env[k]);
+  return { path: root, name: path.basename(root), host, repo, configured: fs.existsSync(path.join(root, '.agent-factory.env')), settings, secretsSet };
 }
 
-// --- The one job: a run of init.sh or run-local.sh ---
-let job = null;
-function startJob(title, script, args, env) {
-  if (job && job.running) return false;
-  const approveFile = path.join(os.tmpdir(), `factory-approve-${process.pid}-${Date.now()}`);
-  const j = { title, log: '', running: true, exit: null, approveFile };
+// --- Runs ---
+const runs = new Map();
+const live = new Map(); // id -> { child, approveFile }
+for (const f of fs.readdirSync(RUNS).filter((x) => x.endsWith('.json'))) {
+  try {
+    const r = JSON.parse(fs.readFileSync(path.join(RUNS, f), 'utf8'));
+    if (!r.ended) { r.ended = r.started; r.exit = null; r.log += '\n(the console stopped while this run was going)\n'; }
+    runs.set(r.id, r);
+  } catch { /* skip a damaged file */ }
+}
+const saveRun = (r) => fs.writeFile(path.join(RUNS, r.id + '.json'), JSON.stringify(r), () => {});
+setInterval(() => { for (const id of live.keys()) saveRun(runs.get(id)); }, 3000).unref();
+
+const busy = (project) => [...live.keys()].some((id) => runs.get(id).project === project);
+function startRun(project, type, title, script, args, env) {
+  if (busy(project)) return null;
+  const id = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14) + '-' + Math.random().toString(36).slice(2, 6);
+  const approveFile = path.join(os.tmpdir(), `factory-approve-${id}`);
+  const r = { id, project, type, title, work: args[0] || '', started: new Date().toISOString(), ended: null, exit: null, log: '' };
   const child = spawn(BASH, [slash(path.join(KIT, 'scripts', script)), ...args], {
-    cwd: ROOT,
-    env: { ...process.env, ...env, FACTORY_APPROVE_FILE: slash(approveFile) },
+    cwd: project,
+    env: { ...process.env, ...env, FACTORY_CREDENTIALS: slash(CREDS), FACTORY_APPROVE_FILE: slash(approveFile) },
     stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32', // its own process group, so Stop ends the agent too
   });
-  const add = (d) => { j.log = (j.log + d).slice(-LOG_MAX); };
+  const add = (d) => { r.log = (r.log + d).slice(-LOG_MAX); };
   child.stdout.on('data', add);
   child.stderr.on('data', add);
-  child.on('error', (e) => { add(`\nfactory ui: could not start bash (${e.message}). Start the UI from Git Bash.\n`); });
+  child.on('error', (e) => add(`\nfactory ui: could not start bash (${e.message}). Start the console from Git Bash.\n`));
   child.on('close', (code) => {
-    j.running = false; j.exit = code;
+    r.ended = new Date().toISOString(); r.exit = code;
+    live.delete(id); saveRun(r);
     fs.rm(approveFile, { force: true }, () => {});
   });
-  job = j;
+  runs.set(id, r); live.set(id, { child, approveFile }); saveRun(r);
+  return r;
+}
+function stopRun(id) {
+  const l = live.get(id);
+  if (!l) return false;
+  runs.get(id).log += '\nfactory ui: stopped by you\n';
+  if (process.platform === 'win32') execFile('taskkill', ['/pid', String(l.child.pid), '/T', '/F'], () => {});
+  else { try { process.kill(-l.child.pid, 'SIGTERM'); } catch { l.child.kill(); } }
   return true;
 }
-const jobView = () => job && {
-  title: job.title, log: job.log, running: job.running, exit: job.exit,
-  waiting: job.running && /factory: waiting for approval: [^\n]*$/.test(job.log.trimEnd()) && !fs.existsSync(job.approveFile),
+const waiting = (r) => live.has(r.id) && /factory: waiting for approval: [^\n]*$/.test(r.log.trimEnd()) && !fs.existsSync(live.get(r.id).approveFile);
+const view = (r, withLog) => {
+  const { log, ...rest } = r;
+  // The summary keeps the log's first lines (what the run is) and its last (where it is).
+  const tail = log.length > 8000 ? log.slice(0, 1500) + '\n…\n' + log.slice(-6000) : log;
+  return { ...rest, running: live.has(r.id), waiting: waiting(r), ...(withLog ? { log } : { tail }) };
 };
 
 // --- HTTP ---
@@ -102,12 +154,25 @@ async function post(req, res, route) {
   if (!fromThisPage(req)) return json(res, 403, { message: 'Only the factory page can do this.' });
   let b;
   try { b = await readJson(req); } catch (e) { return json(res, 400, { message: e.message }); }
-  if (route === 'answer') {
-    if (!job || !jobView().waiting) return json(res, 409, { message: 'Nothing is waiting for approval.' });
-    fs.writeFileSync(job.approveFile, b.yes === true ? 'y' : 'n');
+
+  if (route === 'projects') {
+    const dir = oneLine(b.path);
+    if (!dir || !fs.existsSync(dir)) return json(res, 400, { message: 'That folder does not exist.' });
+    const root = addProject(dir);
+    return root ? json(res, 200, { message: 'Added.', path: root }) : json(res, 400, { message: 'That folder is not inside a git repository.' });
+  }
+  if (route === 'answer' || route === 'stop') {
+    const r = runs.get(String(b.run));
+    if (!r) return json(res, 404, { message: 'No such run.' });
+    if (route === 'stop') return stopRun(r.id) ? json(res, 200, { message: 'Stopping.' }) : json(res, 409, { message: 'That run is not going.' });
+    if (!waiting(r)) return json(res, 409, { message: 'Nothing is waiting for approval.' });
+    fs.writeFileSync(live.get(r.id).approveFile, b.yes === true ? 'y' : 'n');
     return json(res, 200, { message: 'Sent.' });
   }
-  let started;
+
+  const project = projects[b.project];
+  if (typeof b.project !== 'number' || !project) return json(res, 400, { message: 'Pick a project first.' });
+  let r;
   if (route === 'setup') {
     const env = { FACTORY_YES: '1' };
     for (const k of [...SETTINGS, ...SECRETS]) {
@@ -116,38 +181,28 @@ async function post(req, res, route) {
       if (v === null) return json(res, 400, { message: `${k} must be one line.` });
       env[k] = v;
     }
-    started = startJob('Saving settings', 'init.sh', [], env);
+    r = startRun(project, 'setup', 'Save settings', 'init.sh', [], env);
   } else {
     const work = typeof b.work === 'string' ? b.work.replace(/\s+/g, ' ').trim() : '';
     if (!work || work.length > 2000 || work.startsWith('-')) return json(res, 400, { message: 'Say what to work on.' });
-    started = route === 'approve-plan'
-      ? startJob(`Approve the plan for ${work}`, 'run-local.sh', [work], { FACTORY_APPROVE_PLAN: '1' })
-      : startJob(work, 'run-local.sh', [work], {});
+    const answers = typeof b.answers === 'string' ? b.answers.trim() : '';
+    if (answers.length > 4000 || answers.includes('\0')) return json(res, 400, { message: 'The answers are too long.' });
+    r = route === 'approve-plan'
+      ? startRun(project, 'approve', `Approve the plan for ${work}`, 'run-local.sh', [work], { FACTORY_APPROVE_PLAN: '1' })
+      : startRun(project, 'run', work, 'run-local.sh', [work], answers ? { FACTORY_ANSWERS: answers } : {});
   }
-  if (!started) return json(res, 409, { message: 'The factory is still busy with the last job.' });
-  return json(res, 200, { message: 'Started.' });
+  if (!r) return json(res, 409, { message: 'This project is still busy with a run. Wait for it, or stop it.' });
+  return json(res, 200, { message: 'Started.', run: r.id });
 }
 
-function state(res) {
-  const saved = readKv(path.join(ROOT, '.agent-factory.env'));
-  const creds = readKv(CREDS);
-  const settings = {};
-  for (const k of SETTINGS) if (saved[k] !== undefined) settings[k] = saved[k];
-  const secretsSet = {}; // only whether each is set: secrets never leave this process
-  for (const k of SECRETS) secretsSet[k] = Boolean(creds[k] || process.env[k]);
-  let info = { host: 'unknown', repo: '' };
-  try { info = hostInfo(); } catch { /* shown as unknown */ }
-  json(res, 200, { root: ROOT, ...info, configured: fs.existsSync(path.join(ROOT, '.agent-factory.env')), settings, secretsSet, job: jobView() });
-}
-
-function tickets(res) {
-  let info = {};
-  try { info = hostInfo(); } catch { /* none */ }
-  const tracker = readKv(path.join(ROOT, '.agent-factory.env')).FACTORY_TRACKER || (info.host === 'github' ? 'github' : '');
+function tickets(res, project) {
+  if (!project) return json(res, 200, { tickets: [] });
+  const info = projectInfo(project);
+  const tracker = info.settings.FACTORY_TRACKER || (info.host === 'github' ? 'github' : '');
   if (tracker !== 'github' || info.host !== 'github') return json(res, 200, { tickets: [] });
   execFile('gh', ['issue', 'list', '-R', info.repo, '--state', 'open', '--limit', '30', '--json', 'number,title,labels'],
     { encoding: 'utf8', timeout: 20000 }, (err, out) => {
-      if (err) return json(res, 200, { tickets: [], message: 'Could not list GitHub issues. Is `gh auth login` done?' });
+      if (err) return json(res, 200, { tickets: [], message: 'Could not list GitHub issues. Run `gh auth login` once in Git Bash.' });
       try {
         json(res, 200, { tickets: JSON.parse(out).map((i) => ({ ref: String(i.number), title: i.title, labels: i.labels.map((l) => l.name) })) });
       } catch { json(res, 200, { tickets: [] }); }
@@ -156,12 +211,16 @@ function tickets(res) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://local');
-  const m = /^\/api\/(setup|run|approve-plan|answer)$/.exec(url.pathname);
+  const m = /^\/api\/(setup|run|approve-plan|answer|stop|projects)$/.exec(url.pathname);
   if (req.method === 'POST' && m) return post(req, res, m[1]);
   if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Not allowed');
-  if (url.pathname === '/api/state') return state(res);
-  if (url.pathname === '/api/job') return json(res, 200, { job: jobView() });
-  if (url.pathname === '/api/tickets') return tickets(res);
+  if (url.pathname === '/api/state') {
+    const list = [...runs.values()].sort((a, b) => b.started.localeCompare(a.started)).slice(0, 300).map((r) => view(r, false));
+    return json(res, 200, { projects: projects.map(projectInfo), runs: list });
+  }
+  const one = /^\/api\/runs\/([\w-]+)$/.exec(url.pathname);
+  if (one) { const r = runs.get(one[1]); return r ? json(res, 200, view(r, true)) : json(res, 404, { message: 'No such run.' }); }
+  if (url.pathname === '/api/tickets') return tickets(res, projects[Number(url.searchParams.get('project'))]);
   if (url.pathname === '/' || url.pathname === '/index.html') {
     return fs.readFile(path.join(__dirname, 'studio.html'), (err, data) =>
       err ? send(res, 500, 'text/plain', 'Could not read studio.html') : send(res, 200, 'text/html', data));
@@ -171,7 +230,8 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
   const url = `http://localhost:${server.address().port}/`;
-  console.log(`agent-factory for ${ROOT}\nOpen ${url}   (Ctrl+C to stop)`);
+  console.log(`agent-factory console: ${url}   (Ctrl+C to stop)`);
+  if (here) console.log(`Project: ${here}`);
   if (process.env.FACTORY_NO_BROWSER) return;
   const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
     : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];

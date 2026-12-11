@@ -20,23 +20,41 @@ git clone https://github.com/mayur-gunjal-coditas/software_factory ~/.agent-fact
 echo 'export PATH="$HOME/.agent-factory/kit/bin:$PATH"' >> ~/.bashrc   # or ~/.zshrc
 ```
 
-**The easy way: the browser page.** Inside your repo, run:
+**The easy way: the factory console.** Inside your repo, run:
 
 ```bash
 factory ui
 ```
 
-A page opens at `http://localhost:8090/` (only your computer can reach it).
+The console opens at `http://localhost:8090/` (only your computer can reach
+it). The repo you started it in is your first project; add more under
+**Projects**.
 
-1. **Setup:** pick the agent and where your tickets live, then save. Leave
-   the install and test boxes empty to have them guessed.
-2. **What should the factory do?:** type a ticket number, a requirement file
-   or a sentence, or click one of your open GitHub issues, then click **Run**.
-3. **Progress:** shows the log, then what to do next. That can be a link to
-   the pull request, **Yes, create them** for a ticket breakdown, **Approve
-   plan and build** for a feature plan, or **Build** buttons for new tickets.
+- **Settings:** pick the agent and where your tickets live, then save. Leave
+  the install and test boxes empty to have them guessed.
+- **Agents & models:** a model for each agent (planner, builder, reviewers,
+  docs writer) and how many times review findings go back to the builder.
+- **New request:** type a ticket number, a requirement file or a sentence, or
+  click one of your open GitHub issues, then click **Run the factory**.
+- **Overview:** run counts, the current run as five stage cards (Planner,
+  Builder, Reviewers, Tests, Pull request), agent activity, live output, and
+  cost by agent.
+- **Runs:** every run, kept after the console stops. A run's page shows its
+  stages, the review findings, tokens and cost, and the full log, with the
+  next step as a button: open the PR, answer the agent's questions, approve
+  the ticket breakdown or the plan, build the new tickets, or stop the run.
 
-Keep the terminal open while the page is in use; Ctrl+C stops it.
+Keep the terminal open while the console is in use; Ctrl+C stops it.
+
+**What a run does.** Planner, then builder (failing tests first), then an
+independent review in a fresh agent session by three reviewers: code,
+security, and UX for user-facing changes. CRITICAL or HIGH findings go back to
+the builder, at most twice (it stops early if the same findings come back),
+and the review is attached to the PR. Then your tests are rerun on a clean
+checkout before any PR opens. An unclear ticket comes back with numbered
+questions; answer them in the console and the run starts again with your
+answers added to the ticket. Claude Code runs report tokens and cost per
+agent; other agents do not report usage, so it is shown as not measured.
 
 **Or from the terminal.** Once per repo, inside it:
 

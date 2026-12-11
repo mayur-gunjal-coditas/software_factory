@@ -96,6 +96,12 @@ If the requirement cannot be planned, write `.factory/stop.md` instead: what
 is unclear, in two or three sentences, and the questions a human must answer.
 Do not write `.factory/tickets.md`.
 
+If you stopped because the ticket is unclear, end `stop.md` with a
+`## Questions` section: numbered questions a human can answer in a sentence
+each. The factory shows them and reruns with the answers added to
+`.factory/issue.md` under `## Answers`; treat those answers as part of the
+ticket.
+
 ## Hard Rules
 
 - Write only `.factory/tickets.md` or `.factory/stop.md`. Change no code.

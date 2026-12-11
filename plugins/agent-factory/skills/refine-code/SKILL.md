@@ -178,6 +178,12 @@ need to decide. Then end the run. The workflow posts it as a comment and moves
 the issue to `factory:needs-human`. Outside the workflow, post it yourself
 with `gh issue comment <N>`.
 
+If you stopped because the ticket is unclear, end `stop.md` with a
+`## Questions` section: numbered questions a human can answer in a sentence
+each. The factory shows them and reruns with the answers added to
+`.factory/issue.md` under `## Answers`; treat those answers as part of the
+ticket.
+
 ## Hard Rules
 
 - Never change behaviour. Never modify, rename or delete an existing test.
