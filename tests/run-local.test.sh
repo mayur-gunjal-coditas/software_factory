@@ -142,6 +142,26 @@ check "Word document -> its text is the ticket, built on factory/spec, PR opened
    git ls-remote --exit-code origin factory/spec > /dev/null && grep -q "pr create" "$GH_LOG"'
 
 new_repo
+printf '### Steps
+1. change app.txt
+### Test cases
+1. my own plan
+' > "$t/myplan.md"
+FACTORY_YES= FACTORY_TEST_CMD=true bash "$runlocal" --plan "$t/myplan.md" 5 > "$t/out" 2>&1
+check "--plan with a ticket -> planner and approval skipped, built from your plan, PR opened" \
+  '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "code review docs " ] && grep -q "plan=1. my own plan" "$AGENT_LOG" &&
+   grep -q "planner skipped" "$t/out" && ! grep -q "waiting for approval" "$t/out" && pushed'
+
+new_repo
+node "$root/tests/make-docx.js" plan.docx "Steps" "Add a rate limit to resend" > /dev/null
+FACTORY_TEST_CMD=true bash "$runlocal" --plan plan.docx > /dev/null 2>&1
+check "--plan alone, a Word file -> the plan is also the ticket, built on factory/plan" \
+  '[ "$(cut -d" " -f1 "$AGENT_LOG" | grep -v saw | tr "\n" " ")" = "code review docs " ] && grep -q "plan=Add a rate limit to resend" "$AGENT_LOG" &&
+   git ls-remote --exit-code origin factory/plan > /dev/null'
+bash "$runlocal" --plan missing.md > /dev/null 2>&1 && status=0 || status=$?
+check "--plan with a missing file -> clear error" '[ "$status" != 0 ]'
+
+new_repo
 STUB_REVIEWS="1 0" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
 check "review finds a HIGH -> back to the builder once, then PR with the review in its body" \
   '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "plan code review code review docs " ] && pushed &&

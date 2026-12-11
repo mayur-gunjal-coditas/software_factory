@@ -128,6 +128,19 @@ function startConsole(cwd, env) {
     assert.strictEqual((await post(port, '/api/stop', { run: runId })).status, 409);
   });
 
+  await test('run with an uploaded plan: refuses other file types; the plan is the ticket; temp copy removed after', async () => {
+    const data = Buffer.from('### Steps\n1. change it\n').toString('base64');
+    assert.strictEqual((await post(port, '/api/run', { project: 0, work: '', plan: { name: 'x.exe', data } })).status, 400);
+    assert.strictEqual((await post(port, '/api/run', { project: 0, work: '', plan: { name: 'p.md', data: '' } })).status, 400);
+    const r = await post(port, '/api/run', { project: 0, work: '', plan: { name: 'my plan.md', data } });
+    assert.strictEqual(r.status, 200);
+    const run = await waitRun(r.body.run);
+    assert.strictEqual(run.title, 'Plan: my-plan.md');
+    assert.match(run.work, /factory-plan-[^/]+\/my-plan\.md$/);
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(!fs.existsSync(run.work), 'temp plan removed');
+  });
+
   await test('runs are kept: listed after the console restarts', async () => {
     await new Promise((res) => { p.on('exit', res); p.kill(); });
     ({ p, port } = await startConsole(dir));

@@ -28,6 +28,8 @@ factory run "add rate limiting to resend"     # a sentence: same as a doc
 Every run writes a plan first (with test cases, edge cases and open
 questions) and waits: approve it, answer the questions to get a revised plan,
 or reject it. Only then does it build, review, test and open the PR.
+Already have a plan? `factory run --plan plan.md 42` (or choose the file in
+`factory ui`) skips the planner and builds from your plan.
 
 See [GUIDE.md](GUIDE.md#quick-start-the-factory-command). The `factory` CLI
 runs on your machine; the scheduled Actions workflow below is GitHub only for

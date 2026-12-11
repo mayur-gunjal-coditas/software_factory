@@ -105,6 +105,7 @@ function startRun(project, type, title, script, args, env) {
     r.ended = new Date().toISOString(); r.exit = code;
     live.delete(id); saveRun(r);
     fs.rm(approveFile, { force: true }, () => {});
+    if (env.FACTORY_PLAN_FILE) fs.rm(path.dirname(env.FACTORY_PLAN_FILE), { recursive: true, force: true }, () => {});
   });
   runs.set(id, r); live.set(id, { child, approveFile }); saveRun(r);
   return r;
@@ -144,7 +145,7 @@ function fromThisPage(req) {
 function readJson(req) {
   return new Promise((resolve, reject) => {
     let body = '';
-    req.on('data', (d) => { body += d; if (body.length > 20000) { reject(new Error('Too much text.')); req.destroy(); } });
+    req.on('data', (d) => { body += d; if (body.length > 3e6) { reject(new Error('Too much text.')); req.destroy(); } });
     req.on('end', () => { try { resolve(JSON.parse(body)); } catch { reject(new Error('Bad request.')); } });
   });
 }
@@ -188,8 +189,21 @@ async function post(req, res, route) {
     r = startRun(project, 'setup', 'Save settings', 'init.sh', [], env);
   } else {
     const work = typeof b.work === 'string' ? b.work.replace(/\s+/g, ' ').trim() : '';
-    if (!work || work.length > 2000 || work.startsWith('-')) return json(res, 400, { message: 'Say what to work on.' });
-    r = startRun(project, 'run', work, 'run-local.sh', [work], {});
+    // An uploaded plan of your own: the run skips the planner. With no ticket, the plan is the ticket.
+    let planPath = '';
+    if (b.plan) {
+      const name = typeof b.plan.name === 'string' ? path.basename(b.plan.name).replace(/\s+/g, '-') : '';
+      const data = Buffer.from(typeof b.plan.data === 'string' ? b.plan.data : '', 'base64');
+      if (!/^[\w.-]{1,100}\.(md|txt|docx)$/i.test(name)) return json(res, 400, { message: 'The plan must be a .md, .txt or .docx file.' });
+      if (!data.length || data.length > 2e6) return json(res, 400, { message: 'The plan file is empty or over 2 MB.' });
+      planPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-plan-')), name);
+      fs.writeFileSync(planPath, data);
+    }
+    if ((!work && !planPath) || work.length > 2000 || work.startsWith('-')) return json(res, 400, { message: 'Say what to work on.' });
+    r = planPath
+      ? startRun(project, 'run', work || 'Plan: ' + path.basename(planPath), 'run-local.sh', [work || slash(planPath)], { FACTORY_PLAN_FILE: slash(planPath) })
+      : startRun(project, 'run', work, 'run-local.sh', [work], {});
+    if (!r && planPath) fs.rmSync(path.dirname(planPath), { recursive: true, force: true });
   }
   if (!r) return json(res, 409, { message: 'This project is still busy with a run. Wait for it, or stop it.' });
   return json(res, 200, { message: 'Started.', run: r.id });

@@ -82,6 +82,11 @@ factory run "add rate limiting to resend"     # a requirement in your words
 
 Every run shows you the plan first and asks: `[y]` approve and build, `[a]`
 answer the open questions (the plan is revised and shown again), `[n]` stop.
+
+Already have a plan? `factory run --plan docs/plan.md 12` skips the planner
+and the approval and builds from your plan (.md, .txt or .docx); leave out
+the ticket and the plan is the ticket too. In `factory ui`, choose the file
+under **Already have a plan?** on New request.
 See
 [section 7](#7-without-the-workflow) for details, and
 [section 1](#1-set-up-your-repo-once-about-10-minutes) to run the factory in

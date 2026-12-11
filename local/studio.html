@@ -169,7 +169,7 @@ function analyze(r) {
   const pr = (log.match(/agent-factory: pull request (\S+)/) || [])[1];
   const handed = /factory: handed back to a person:/.test(log);
   const stopText = handed ? log.split('factory: handed back to a person:')[1].split('\n').filter((l) => l.startsWith('  | ')).map((l) => l.slice(4)).join('\n') : '';
-  const pi = log.lastIndexOf('factory: plan ready:');
+  const pi = Math.max(log.lastIndexOf('factory: plan ready:'), log.lastIndexOf('factory: plan given'));
   const plan = pi < 0 ? '' : log.slice(pi).split('\n').slice(1).filter((l, i, all) => all.slice(0, i + 1).every((x) => x.startsWith('  |'))).map((l) => l.replace(/^ {2}\| ?/, '')).join('\n').trim();
   const oq = (plan.match(/^#+ *Open questions *\n([\s\S]*?)(?=^#+ |$(?![\s\S]))/mi) || [])[1];
   const questions = oq && !/^\s*none\.?\s*$/i.test(oq) ? oq.trim() : '';
@@ -211,7 +211,7 @@ function analyze(r) {
     if (d.key === 'plan' && !r.waiting && has(/factory: plan approved/)) state = 'done';
     const status = { skipped: 'Not needed', queued: 'Queued', active: 'Working', done: 'Done', waiting: 'Needs you', failed: 'Stopped' }[state];
     const box = {
-      plan: r.waiting ? 'plan ready\nwaiting for you' : revisions ? `plan + tests\nrevised ${revisions} time(s)` : 'reads the ticket\nwrites plan + tests',
+      plan: has(/factory: plan given/) ? 'your plan file\nplanner skipped' : r.waiting ? 'plan ready\nwaiting for you' : revisions ? `plan + tests\nrevised ${revisions} time(s)` : 'reads the ticket\nwrites plan + tests',
       code: rounds ? `writes tests + code\nfix rounds: ${rounds}` : 'writes failing tests\nthen the code',
       review: lastReview ? `code · security · UX\n${lastReview[1]} blocking\n${findings.length} finding(s)` : 'code · security · UX\nfresh agent session',
       tests: tests ? `clean checkout\n${tests}` : 'reruns your tests\non a clean checkout',
@@ -366,6 +366,7 @@ function newRequest() {
   const p = proj();
   if (!p) return [topbar('New request'), h('div', { class: 'empty' }, 'Add a project first under Projects.')];
   const ta = h('textarea', { id: 'work', placeholder: 'e.g. Add rate limiting to the OTP resend endpoint' });
+  const planIn = h('input', { id: 'planfile', type: 'file', accept: '.md,.txt,.docx' });
   const chips = h('div', { class: 'chips' }, h('span', { class: 'sub' }, 'Loading open issues…'));
   api('/api/tickets?project=' + P).then((t) => {
     chips.replaceChildren(...(t.tickets.length ? t.tickets.map((x) => {
@@ -378,10 +379,14 @@ function newRequest() {
       h('h2', {}, 'What should the factory do?'),
       h('label', { for: 'work', class: 'hint' }, 'A ticket (12, PROJ-123, ado:4521), a file (docs/spec.md or a Word .docx), or just describe it. You approve the plan before anything is built.'),
       h('div', { style: 'height:8px' }), ta,
-      h('div', { class: 'row' }, h('button', { onclick: () => {
-        const w = ta.value.trim();
-        if (!w) return toast('Type a ticket or describe what you want.');
-        start('/api/run', { project: P, work: w });
+      h('label', { for: 'planfile', class: 'hint' }, 'Already have a plan? Choose it (.md, .txt or Word .docx): the planner is skipped and the build starts from your plan. With the box above empty, the plan is the ticket too.'),
+      planIn,
+      h('div', { class: 'row' }, h('button', { onclick: async () => {
+        const w = ta.value.trim(), f = planIn.files[0];
+        if (!w && !f) return toast('Type a ticket, describe what you want, or choose a plan file.');
+        if (f && f.size > 2e6) return toast('The plan file is over 2 MB.');
+        const plan = f ? { name: f.name, data: await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1] || ''); fr.readAsDataURL(f); }) } : undefined;
+        start('/api/run', { project: P, work: w, plan });
       } }, 'Run the factory'), !p.configured ? h('span', { class: 'hint' }, 'Set up this project in Settings first.') : null)),
     h('div', { class: 'card' }, h('h2', {}, 'Or pick an open issue'), chips),
     h('div', { class: 'card' }, h('h2', {}, 'How a run goes'),

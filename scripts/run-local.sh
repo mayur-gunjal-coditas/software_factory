@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Runs the factory from your terminal, the same way the GitHub Actions workflow does: claim, agent
 # phases, independent test run, then a PR or a hand-off to a human. Usually called as `factory run`.
-# Usage: run-local.sh <work>    from inside the target repo, where <work> is one of:
+# Usage: run-local.sh [--plan plan.md] <work>    from inside the target repo, where <work> is one of:
 #   12 | gh:12          a GitHub issue (or, when FACTORY_TRACKER is jira/ado, that system's ticket number)
 #   PROJ-123 | jira:PROJ-123     a Jira ticket          ado:4567    an Azure Boards work item
 #   spec.md | spec.docx  a requirement in a Markdown, text or Word file
 #   "add a --json flag"  a requirement in your words
 # Every ticket gets a plan first (test cases with edge cases, open questions). You approve it, or
 # answer its questions and get a revised plan, before any code is written. The plan stays here.
+# --plan FILE (.md, .txt or .docx; or FACTORY_PLAN_FILE) is your own plan: the planner and the
+# approval are skipped and the build starts from it. With no <work>, the plan file is the ticket too.
 # The code host (GitHub, Azure Repos, Bitbucket) is read from the `origin` remote.
 # Config: FACTORY_* variables, from the environment, .agent-factory.env in the repo (made by
 # `factory init`) and ~/.agent-factory/credentials. See GUIDE.md.
@@ -16,12 +18,22 @@
 # it can reach your files and logins. Only run it on tickets whose text you trust.
 set -euo pipefail
 
-ref="${1:?usage: factory run <issue | PROJ-123 | ado:ID | file.md | file.docx | \"a sentence\">}"
 kit=$(cd "$(dirname "$0")/.." && pwd)
 die() { echo "factory: $*" >&2; exit 1; }
+abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+plan_file="${FACTORY_PLAN_FILE:-}"
+if [ "${1:-}" = --plan ]; then plan_file="${2:-}"; shift 2 || shift; fi
+if [ -n "$plan_file" ]; then
+  [ -f "$plan_file" ] || die "plan file not found: $plan_file"
+  [ -s "$plan_file" ] || die "the plan file is empty: $plan_file"
+  [[ "$plan_file" =~ \.(md|txt|docx)$ ]] || die "the plan must be a .md, .txt or .docx file"
+  plan_file=$(abs "$plan_file")
+fi
+ref="${1:-$plan_file}"
+[ -n "$ref" ] || die "usage: factory run [--plan plan.md] <issue | PROJ-123 | ado:ID | file.md | file.docx | \"a sentence\">"
 # Resolve a file argument before moving to the repo root.
 file=""
-if [ -f "$ref" ]; then file="$(cd "$(dirname "$ref")" && pwd)/$(basename "$ref")"; fi
+if [ -f "$ref" ]; then file=$(abs "$ref"); fi
 root=$(git rev-parse --show-toplevel 2> /dev/null) || die "run this inside a git repository"
 cd "$root"
 
@@ -153,6 +165,7 @@ case "$kind" in
   *) skill=fix-defect ;;
 esac
 phases="plan code review docs"
+[ -z "$plan_file" ] || phases="code review docs"  # your plan: no planner, no approval
 if [ -n "$branch" ] && git show-ref --verify --quiet "refs/heads/$branch"; then
   branch_left="$branch"; branch=""; die "a local branch $branch_left exists from an earlier run; delete it first"
 fi
@@ -214,9 +227,13 @@ ask() { # writes $work/answer: approve | reject | answer, then your answers on t
     esac
   fi
 }
-phase plan "$MODEL_PLAN"
+if [ -n "$plan_file" ]; then
+  case "$plan_file" in *.docx) node "$kit/scripts/lib/docx.js" "$plan_file" > .factory/plan.md ;; *) cp "$plan_file" .factory/plan.md ;; esac
+  [ -s .factory/plan.md ] || die "the plan file is empty"
+  echo "factory: plan given ($(basename "$plan_file")), planner skipped:"; sed 's/^/  | /' .factory/plan.md
+else phase plan "$MODEL_PLAN"; fi
 round=0
-while [ ! -s .factory/stop.md ]; do
+while [ -z "$plan_file" ] && [ ! -s .factory/stop.md ]; do
   [ -s .factory/plan.md ] || { echo "The agent wrote no plan." > .factory/stop.md; break; }
   echo "factory: plan ready:"; sed 's/^/  | /' .factory/plan.md
   if [ "${FACTORY_YES:-}" = 1 ]; then echo "factory: plan approved (FACTORY_YES)"; break; fi
