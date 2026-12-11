@@ -80,6 +80,9 @@ way, and none of them gets a GitHub token.
 
 ## Set up in your repo
 
+For a step-by-step guide for developers (setup, writing issues, reviewing
+factory PRs, handling hand-backs), see [GUIDE.md](GUIDE.md).
+
 1. Copy [templates/factory.yml](templates/factory.yml) to
    `.github/workflows/factory.yml`. It is one workflow for every agent. Change
    its `setup-node` and `npm ci` steps to match your stack **in both the `fix`

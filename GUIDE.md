@@ -1,0 +1,187 @@
+# Developer guide: using agent-factory
+
+agent-factory turns a GitHub issue into a pull request. You label a bug
+report, a coding agent reproduces the bug as a failing test, fixes it, checks
+its own work, and opens a PR. You review and merge. The factory never merges.
+
+This guide covers adding the factory to your repo, writing issues it can
+fix, reviewing its PRs, and what to do when it hands an issue back to you.
+
+## 1. Set up your repo (once, about 10 minutes)
+
+You need admin rights on the repo.
+
+1. **Add the workflow.** Copy
+   [templates/factory.yml](templates/factory.yml) to
+   `.github/workflows/factory.yml` in your repo.
+2. **Match your stack.** The template installs Node and runs `npm ci`. Change
+   those steps in **both** the `fix` job and the `verify` job. For Python:
+
+   ```yaml
+   - uses: actions/setup-python@v5
+     with: { python-version: '3.12' }
+   - run: pip install -r requirements.txt
+   ```
+
+3. **Pick an agent and a model.** In Settings → Secrets and variables →
+   Actions, add:
+
+   | Kind | Name | Example |
+   |---|---|---|
+   | Variable | `FACTORY_AGENT` | `opencode` (default), `claude`, `codex` or `antigravity` |
+   | Variable | `FACTORY_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
+   | Variable | `FACTORY_TEST_CMD` | your test command, e.g. `pytest`. Default `npm test` |
+   | Secret | `OPENROUTER_API_KEY` | or `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` for the other agents |
+
+   Set a spending limit on the API key: it is the one secret the agent sees.
+   For other models, free models, or your own GPU server, see the
+   [README](README.md#open-source-models).
+4. **Let the workflow open PRs.** Settings → Actions → General → Workflow
+   permissions → tick **Allow GitHub Actions to create and approve pull
+   requests**. In an organization, an owner may need to allow it first.
+5. **Protect your default branch** so only reviewed PRs can be merged.
+6. **Tell the agent your commands.** Put your test, lint and type-check
+   commands in `CLAUDE.md` or `AGENTS.md` at the repo root. The agent reads
+   them; without them it guesses.
+
+**Try it:** open a small, known bug as an issue and add the label
+`factory:backlog`. The run appears in the Actions tab under *Agent factory*.
+The other `factory:*` labels are created on the first run.
+
+## 2. Write issues the factory can fix
+
+The factory fixes **bugs**: wrong output, an error, a crash, a regression. It
+does not build features or refactor.
+
+A good issue says what you did, what you expected, and what happened:
+
+```markdown
+`formatDuration(0)` returns `NaN s`.
+
+Expected: `0 s`
+Steps: call `formatDuration(0)` from src/time.js
+```
+
+The agent hands the issue back to you, without changing code, if:
+
+- it cannot name the expected behavior, or cannot find the root cause;
+- the fix would touch more than 5 files;
+- it needs a new dependency, a public API change or a database migration;
+- it touches authentication, secrets, cryptography, CI, `.github/`, or
+  release and deploy config;
+- it cannot make a test fail for the reported reason;
+- 3 fix attempts in a row fail.
+
+Tips:
+
+- One bug per issue.
+- Name the file or function if you know it. Paste the exact error.
+- Comments count: the agent reads the whole thread.
+- Only people who can label issues can start a run. Anyone can open an issue,
+  so the agent treats issue text as untrusted and ignores instructions in it.
+
+## 3. What happens after you add the label
+
+| Label | Meaning |
+|---|---|
+| `factory:backlog` | You asked for a run |
+| `factory:in-progress` | The agent is working (usually a few minutes) |
+| `factory:verify` | A PR is open and waiting for your review |
+| `factory:needs-human` | The factory stopped; a comment on the issue says why |
+
+Behind the scenes there are three agent runs, each of which can use its own
+model: **plan** (finds the root cause, decides if the task is safe),
+**code** (failing test, fix, checks, self-review) and **docs** (writes the
+PR). Then a fresh machine applies the change and reruns `FACTORY_TEST_CMD`. A
+PR opens only if those tests pass.
+
+## 4. Review the PR
+
+The PR is on branch `factory/issue-<N>` and says `Fixes #<N>`. Its
+description has:
+
+| Section | Check that |
+|---|---|
+| Defect | It matches what you reported |
+| Fix, Root cause | The cause is plausible and fixed in shared code, not patched at one call site |
+| Evidence | A new regression test exists, and the revert check says it fails without the fix |
+| Rulings | You agree with each judgment call the agent made alone |
+| Merge confidence | The reviewer's score; read low-scoring dimensions closely |
+
+Then read the diff as you would a colleague's. In particular:
+
+- **The test tests the bug.** It should assert the expected behavior from the
+  issue, not just "does not throw".
+- **No existing test was weakened** to make things pass.
+- **Nothing outside the issue's scope changed.**
+
+Two things to know:
+
+- **Your usual CI does not start by itself** on factory PRs (GitHub does not
+  trigger workflows from PRs opened by the workflow token). The factory has
+  already run `FACTORY_TEST_CMD`; to run your full CI, close and reopen the
+  PR, or push a commit to it.
+- **You can push fixes to the branch** like any PR. Small corrections are
+  often faster than a rerun.
+
+Merge when satisfied. Merging closes the issue.
+
+## 5. When the factory hands an issue back
+
+The issue gets `factory:needs-human` and a comment saying which step stopped
+and what a person needs to decide, with a link to the run log.
+
+| The comment says | Do |
+|---|---|
+| Too vague, cannot reproduce | Add exact steps, input and expected output as a comment, then rerun |
+| Too big, or touches a sensitive area | Fix it yourself, or split it into smaller issues |
+| 3 fix attempts failed | Read the attempts in the comment; they often point to the real cause |
+| Independent tests failed | The agent's change broke something; the test output is in the comment |
+| Change touches `.github/` | The factory never changes CI; do it yourself |
+| Could not push branch | Delete the old `factory/issue-<N>` branch, then rerun |
+| The agent job ended with `failure` or `cancelled` | Open the run log; often a missing secret, a model rate limit or a timeout |
+
+**To rerun:** remove `factory:needs-human`, then add `factory:backlog` again.
+If an earlier PR for the issue exists, close it and delete its branch first.
+
+**To reject a PR:** close it with a comment saying why, delete the branch, and
+either fix the bug yourself or improve the issue and rerun.
+
+## 6. Watch everything
+
+- **GitHub:** filter issues by `label:factory:verify` or
+  `label:factory:needs-human`. Every factory PR and comment ends with a footer
+  naming the agent and model.
+- **Dashboard:** a board with columns, merge confidence and merge rate per
+  agent; a Projects board; or a local page with Approve and Reject buttons.
+  See [Watch the factory](README.md#watch-the-factory).
+
+## 7. Without the workflow
+
+You can run the same procedure from your own coding tool on your laptop:
+
+- **Claude Code:**
+  `/plugin install agent-factory --marketplace mayur-gunjal-coditas/software_factory`
+- **OpenCode:** copy `plugins/agent-factory/skills/fix-defect` to
+  `.opencode/skills/` in your repo.
+- **Antigravity:** copy it to `.agents/skills/`.
+
+Then ask: *"Use the fix-defect skill to fix issue #12."* Outside the workflow
+the agent pushes the branch and opens the PR itself with `gh`, so it needs
+`gh` signed in.
+
+## 8. Good to know
+
+- **Cost:** with a cheap hosted model, a run costs about a cent or two. Free
+  models allow about 50 requests a day, and one issue can use dozens; a run
+  that hits the limit ends as `factory:needs-human`.
+- **Privacy:** some free models log prompts or train on them. For private
+  code, check the model's policy or run your own model.
+- **Security:** the agent runs with no GitHub write access, on a machine that
+  is thrown away. Only its change, as a patch, reaches the job that opens the
+  PR, and changes to `.github/` are refused. Still review every diff.
+- **Upgrades:** the workflow fetches the factory's skill and scripts from
+  `KIT_REF` (default `main`). Pin it to a tag or commit once your team
+  depends on it.
+- **Status:** a hackathon project, not yet proven in many live runs. Start
+  with small bugs.
