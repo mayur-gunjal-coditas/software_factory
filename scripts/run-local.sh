@@ -91,6 +91,17 @@ esac
 [ "$src" != none ] || die "'$ref' looks like a ticket number, but no ticket system is set: set FACTORY_TRACKER to github, jira or ado"
 [ "$src" != github ] || [ -n "${GITHUB_REPOSITORY:-}" ] || die "GitHub issues need GITHUB_REPOSITORY (owner/repo)"
 
+# `factory approve <ticket>`: approve the plan the factory posted, so the next run builds it.
+if [ "${FACTORY_APPROVE_PLAN:-}" = 1 ]; then
+  case "$src" in
+    github) gh issue edit "$id" -R "$GITHUB_REPOSITORY" --add-label factory:plan-approved --remove-label factory:plan-review > /dev/null ;;
+    jira|ado) node "$kit/scripts/lib/tracker.js" report "$src" "$id" plan-approved ;;
+    *) die "only a ticket has a plan to approve" ;;
+  esac
+  echo "factory: plan approved for $src $id. Build it with: factory run $ref"
+  exit 0
+fi
+
 default=$(git ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\(.*\)\tHEAD$|\1|p')
 [ -n "$default" ] || die "cannot find the default branch of origin"
 git fetch -q origin "$default"
@@ -203,9 +214,17 @@ if [ "$kind" = decompose ]; then
   ls "$work"/t/*.md > /dev/null 2>&1 || die "the breakdown has no '## Ticket:' sections"
   cat "$work/tickets.md"
   if [ "${FACTORY_YES:-}" != 1 ]; then
-    { [ -r /dev/tty ] && [ -w /dev/tty ]; } || die "no terminal to ask for approval; set FACTORY_YES=1 to approve without asking"
-    printf '\nCreate these %s tickets%s? [y/N] ' "$(ls "$work"/t/*.md | wc -l | tr -d ' ')" "$( [ "$tracker" = none ] && echo " as files in factory-tickets/" || echo " in $tracker")" > /dev/tty
-    read -r answer < /dev/tty
+    question="Create these $(ls "$work"/t/*.md | wc -l | tr -d ' ') tickets$( [ "$tracker" = none ] && echo " as files in factory-tickets/" || echo " in $tracker")?"
+    if [ -n "${FACTORY_APPROVE_FILE:-}" ]; then
+      # `factory ui`: the page writes y or n into this file when you click.
+      echo "factory: waiting for approval: $question"
+      until [ -s "$FACTORY_APPROVE_FILE" ]; do sleep 1; done
+      answer=$(cat "$FACTORY_APPROVE_FILE")
+    else
+      { [ -r /dev/tty ] && [ -w /dev/tty ]; } || die "no terminal to ask for approval; set FACTORY_YES=1 to approve without asking"
+      printf '\n%s [y/N] ' "$question" > /dev/tty
+      read -r answer < /dev/tty
+    fi
     case "$answer" in y|Y|yes) ;; *) echo "factory: not approved; nothing was created."; exit 0 ;; esac
   fi
   cd "$root"

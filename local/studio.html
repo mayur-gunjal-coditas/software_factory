@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-factory</title>
+<style>
+  :root { --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #5d6677; --line: #dde1e8; --accent: #2457d6; --ok: #137333; --bad: #b3261e; --chip: #eef2fb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171c; --card: #1d2128; --text: #e6e9ef; --muted: #9aa3b2; --line: #2e3440; --accent: #7aa2ff; --ok: #6fcf8a; --bad: #ff8a80; --chip: #252b36; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 4px 0 20px; word-break: break-all; }
+  section, details { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  summary { cursor: pointer; font-weight: 600; font-size: 17px; }
+  details[open] summary { margin-bottom: 12px; }
+  label { display: block; font-weight: 600; margin: 12px 0 4px; }
+  .hint { color: var(--muted); font-size: 13px; font-weight: 400; }
+  input, select, textarea { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; }
+  textarea { min-height: 70px; resize: vertical; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  button { font: inherit; font-weight: 600; padding: 9px 16px; border-radius: 7px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; margin: 12px 8px 0 0; }
+  button.plain { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .chip { background: var(--chip); color: var(--text); border: 1px solid var(--line); margin: 0; font-weight: 400; padding: 6px 10px; text-align: left; }
+  .tag { font-size: 12px; color: var(--muted); margin-left: 6px; }
+  .status { font-weight: 600; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  #actions:empty { display: none; }
+  #actions { border-left: 4px solid var(--accent); padding: 4px 0 4px 12px; margin: 12px 0; }
+  #actions p { margin: 6px 0; }
+  a { color: var(--accent); }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 12px; max-height: 420px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 13px; margin: 12px 0 0; }
+  .msg { margin-top: 10px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>agent-factory</h1>
+  <p class="sub" id="where">Loading…</p>
+
+  <details id="setup">
+    <summary>1. Setup <span class="hint" id="setupState"></span></summary>
+    <form id="setupForm">
+      <div class="grid">
+        <div>
+          <label for="FACTORY_AGENT">Coding agent</label>
+          <select id="FACTORY_AGENT"><option>claude</option><option>opencode</option><option>codex</option><option>antigravity</option></select>
+        </div>
+        <div>
+          <label for="FACTORY_MODEL">Model <span class="hint">empty: the agent's default</span></label>
+          <input id="FACTORY_MODEL" autocomplete="off">
+        </div>
+        <div>
+          <label for="FACTORY_INSTALL_CMD">Install command <span class="hint">run on a fresh copy before tests</span></label>
+          <input id="FACTORY_INSTALL_CMD" autocomplete="off" placeholder="empty: guessed from your repo">
+        </div>
+        <div>
+          <label for="FACTORY_TEST_CMD">Test command <span class="hint">must pass before any PR</span></label>
+          <input id="FACTORY_TEST_CMD" autocomplete="off" placeholder="empty: guessed from your repo">
+        </div>
+        <div>
+          <label for="FACTORY_TRACKER">Where your tickets live</label>
+          <select id="FACTORY_TRACKER"><option value="github">GitHub issues</option><option value="jira">Jira</option><option value="ado">Azure Boards</option><option value="none">Nowhere (I'll type requests)</option></select>
+        </div>
+        <div>
+          <label for="KEY" id="keyLabel">API key</label>
+          <input id="KEY" type="password" autocomplete="off">
+        </div>
+      </div>
+      <div class="grid" data-for="jira" hidden>
+        <div><label for="FACTORY_JIRA_URL">Jira address</label><input id="FACTORY_JIRA_URL" placeholder="https://yourcompany.atlassian.net"></div>
+        <div><label for="FACTORY_JIRA_PROJECT">Project key for new tickets</label><input id="FACTORY_JIRA_PROJECT" placeholder="PROJ"></div>
+        <div><label for="JIRA_EMAIL">Your Jira email</label><input id="JIRA_EMAIL" type="email" autocomplete="off"></div>
+        <div><label for="JIRA_API_TOKEN">Jira API token</label><input id="JIRA_API_TOKEN" type="password" autocomplete="off"></div>
+      </div>
+      <div class="grid" data-for="ado" hidden>
+        <div><label for="FACTORY_ADO_ORG">Azure DevOps organization</label><input id="FACTORY_ADO_ORG"></div>
+        <div><label for="FACTORY_ADO_PROJECT">Azure DevOps project</label><input id="FACTORY_ADO_PROJECT"></div>
+      </div>
+      <div class="grid" data-for="azure" hidden>
+        <div><label for="AZURE_DEVOPS_PAT">Azure DevOps token <span class="hint">Work Items and Code: read &amp; write</span></label><input id="AZURE_DEVOPS_PAT" type="password" autocomplete="off"></div>
+      </div>
+      <div class="grid" data-for="bitbucket" hidden>
+        <div><label for="BITBUCKET_USER">Bitbucket login email</label><input id="BITBUCKET_USER" autocomplete="off"></div>
+        <div><label for="BITBUCKET_TOKEN">Bitbucket API token</label><input id="BITBUCKET_TOKEN" type="password" autocomplete="off"></div>
+      </div>
+      <p class="hint">Settings are saved in <code>.agent-factory.env</code> in your repo (no secrets; commit it). Keys and tokens are saved only on this computer, in <code>~/.agent-factory/credentials</code>. Leave a key empty to keep the saved one.</p>
+      <button type="submit" id="save">Save settings</button>
+    </form>
+  </details>
+
+  <section>
+    <h2>2. What should the factory do?</h2>
+    <label for="work" class="hint">A ticket (<code>12</code>, <code>PROJ-123</code>, <code>ado:4521</code>), a requirement file (<code>docs/spec.md</code>), or just describe it.</label>
+    <textarea id="work" placeholder="e.g. Add rate limiting to the OTP resend endpoint"></textarea>
+    <button id="run">Run the factory</button>
+    <div id="ticketBox" hidden>
+      <p class="hint" style="margin:14px 0 0">Or pick an open issue:</p>
+      <div class="chips" id="tickets"></div>
+    </div>
+    <p class="hint msg" id="ticketMsg"></p>
+  </section>
+
+  <section id="jobBox" hidden aria-live="polite">
+    <h2>3. Progress</h2>
+    <div><span class="status" id="status"></span> <span class="hint" id="jobTitle"></span></div>
+    <div id="actions"></div>
+    <details style="padding:0;border:0;margin:0" id="logWrap" open>
+      <summary class="hint" style="font-size:13px">Full log</summary>
+      <pre id="log"></pre>
+    </details>
+  </section>
+  <p class="bad msg" id="error" role="alert"></p>
+</main>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const KEY_FOR = { claude: 'ANTHROPIC_API_KEY', codex: 'OPENAI_API_KEY', antigravity: 'GEMINI_API_KEY', opencode: 'OPENROUTER_API_KEY' };
+const SETTINGS = ['FACTORY_AGENT', 'FACTORY_MODEL', 'FACTORY_TEST_CMD', 'FACTORY_INSTALL_CMD', 'FACTORY_TRACKER', 'FACTORY_JIRA_URL', 'FACTORY_JIRA_PROJECT', 'FACTORY_ADO_ORG', 'FACTORY_ADO_PROJECT'];
+const SECRETS = ['JIRA_EMAIL', 'JIRA_API_TOKEN', 'AZURE_DEVOPS_PAT', 'BITBUCKET_USER', 'BITBUCKET_TOKEN'];
+let info = {}, timer = null, then = null;
+
+async function api(path, body) {
+  const opts = body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agent-Factory': '1' }, body: JSON.stringify(body) } : {};
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.message || 'Request failed (' + r.status + ')');
+  return j;
+}
+function error(e) { $('error').textContent = e ? e.message || String(e) : ''; }
+
+function showFields() {
+  const t = $('FACTORY_TRACKER').value, agent = $('FACTORY_AGENT').value;
+  document.querySelector('[data-for=jira]').hidden = t !== 'jira';
+  document.querySelector('[data-for=ado]').hidden = t !== 'ado';
+  document.querySelector('[data-for=azure]').hidden = !(t === 'ado' || info.host === 'azure');
+  document.querySelector('[data-for=bitbucket]').hidden = info.host !== 'bitbucket';
+  const key = KEY_FOR[agent];
+  $('keyLabel').textContent = key + ' (empty if you are signed in to ' + agent + ')';
+  $('KEY').placeholder = info.secretsSet && info.secretsSet[key] ? 'saved' : '';
+}
+
+async function load() {
+  info = await api('/api/state');
+  $('where').textContent = info.root + ' · code on ' + (info.host === 'unknown' ? 'an unknown host' : info.host) + (info.repo ? ' (' + info.repo + ')' : '');
+  for (const k of SETTINGS) if (info.settings[k] !== undefined) $(k).value = info.settings[k];
+  for (const k of SECRETS) $(k).placeholder = info.secretsSet[k] ? 'saved' : '';
+  if (!info.configured) {
+    $('setup').open = true;
+    $('setupState').textContent = '(not set up yet: start here)';
+    if (info.host === 'github') $('FACTORY_TRACKER').value = 'github';
+    if (info.host === 'azure') $('FACTORY_TRACKER').value = 'ado';
+  } else $('setupState').textContent = '(saved)';
+  showFields();
+  if (info.job) render(info.job), poll();
+  loadTickets();
+}
+
+async function loadTickets() {
+  const r = await api('/api/tickets').catch(() => ({ tickets: [] }));
+  $('ticketMsg').textContent = r.message || '';
+  const box = $('tickets');
+  box.replaceChildren();
+  for (const t of r.tickets) {
+    const b = document.createElement('button');
+    b.className = 'chip'; b.type = 'button';
+    b.textContent = '#' + t.ref + ' ' + t.title;
+    const kind = t.labels.find((l) => /^factory:(feature|refactor|plan-approved|plan-review|in-progress|verify|needs-human)$/.test(l));
+    if (kind) { const s = document.createElement('span'); s.className = 'tag'; s.textContent = kind.slice(8); b.append(s); }
+    b.onclick = () => { $('work').value = t.ref; $('work').focus(); };
+    box.append(b);
+  }
+  $('ticketBox').hidden = !r.tickets.length;
+}
+
+async function start(path, body) {
+  error();
+  try { await api(path, body); then = null; poll(); } catch (e) { error(e); }
+}
+function poll() {
+  clearInterval(timer);
+  const tick = async () => {
+    const { job } = await api('/api/job').catch(() => ({}));
+    if (!job) return;
+    render(job);
+    if (!job.running) {
+      clearInterval(timer);
+      if (then && job.exit === 0) { const next = then; then = null; await api('/api/run', { work: next }).catch(error); poll(); return; }
+      then = null;
+      load().catch(error);
+    }
+  };
+  tick(); timer = setInterval(tick, 1500);
+}
+
+function el(tag, text, attrs) { const e = document.createElement(tag); if (text) e.textContent = text; Object.assign(e, attrs || {}); return e; }
+
+function render(job) {
+  $('jobBox').hidden = false;
+  $('jobTitle').textContent = job.title;
+  const pre = $('log'), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+  pre.textContent = job.log;
+  if (atEnd) pre.scrollTop = pre.scrollHeight;
+  const st = $('status');
+  st.className = 'status ' + (job.running ? '' : job.exit === 0 ? 'ok' : 'bad');
+  st.textContent = job.waiting ? 'Waiting for you' : job.running ? 'Working… (this can take several minutes)' : job.exit === 0 ? 'Finished' : 'Stopped with an error';
+  $('run').disabled = $('save').disabled = job.running;
+
+  const a = $('actions');
+  a.replaceChildren();
+  const log = job.log;
+  if (job.waiting) {
+    const q = (log.match(/factory: waiting for approval: (.*)\s*$/) || [])[1];
+    a.append(el('p', (q || 'Create these tickets?') + ' Read the proposed tickets in the log below.'));
+    a.append(el('button', 'Yes, create them', { onclick: () => api('/api/answer', { yes: true }).catch(error) }));
+    a.append(el('button', 'No', { className: 'plain', onclick: () => api('/api/answer', { yes: false }).catch(error) }));
+    return;
+  }
+  if (job.running) return;
+  const prs = [...new Set(log.match(/https?:\/\/[^\s)"']+\/(?:pull|pullrequest|pull-requests)\/\d+/g) || [])];
+  for (const u of prs) {
+    const p = el('p', 'Pull request ready for your review: ');
+    p.append(el('a', u, { href: u, target: '_blank', rel: 'noopener' }));
+    a.append(p);
+  }
+  const builds = [...log.matchAll(/^ {2}factory run (.+)$/gm)].map((m) => m[1].trim());
+  if (builds.length) {
+    a.append(el('p', 'Tickets created. Build them in order (merge each PR before building a ticket that depends on it):'));
+    for (const r of builds) a.append(el('button', 'Build ' + r, { className: 'plain', onclick: () => start('/api/run', { work: r }) }));
+  }
+  const plan = log.match(/^factory: (github|jira|ado) (\S+): feature \(plan\)/m);
+  if (plan && job.exit === 0 && !prs.length) {
+    const ref = plan[1] === 'github' ? plan[2] : plan[1] + ':' + plan[2];
+    const p = el('p', 'The factory posted a plan on the ticket. Read it there; if it is right, approve it and the factory builds it.');
+    if (plan[1] === 'github' && info.repo) { p.append(' '); p.append(el('a', 'Open the ticket', { href: 'https://github.com/' + info.repo + '/issues/' + plan[2], target: '_blank', rel: 'noopener' })); }
+    a.append(p);
+    a.append(el('button', 'Approve plan and build', { onclick: async () => { await start('/api/approve-plan', { work: ref }); then = ref; } }));
+  }
+  if (job.exit !== 0) a.append(el('p', 'Something went wrong. The last lines of the log say why.', { className: 'bad' }));
+  else if (!prs.length && !builds.length && !plan && !/factory: (not approved|plan approved)/.test(log) && job.title !== 'Saving settings') {
+    a.append(el('p', 'No pull request this time: the factory handed the work back with an explanation on the ticket (or in the log).'));
+  }
+  if (job.title === 'Saving settings' && job.exit === 0) a.append(el('p', 'Settings saved. Now tell the factory what to do.', { className: 'ok' }));
+}
+
+$('FACTORY_TRACKER').onchange = showFields;
+$('FACTORY_AGENT').onchange = showFields;
+$('setupForm').onsubmit = (e) => {
+  e.preventDefault();
+  const body = {};
+  for (const k of [...SETTINGS, ...SECRETS]) body[k] = $(k).value;
+  body[KEY_FOR[$('FACTORY_AGENT').value]] = $('KEY').value;
+  for (const k of [...SECRETS, 'KEY']) $(k).value = '';
+  start('/api/setup', body);
+};
+$('run').onclick = () => {
+  const work = $('work').value.trim();
+  if (!work) return error(new Error('Type a ticket or describe what you want.'));
+  start('/api/run', { work });
+};
+load().catch(error);
+</script>
+</body>
+</html>

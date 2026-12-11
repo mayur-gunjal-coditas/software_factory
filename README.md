@@ -9,6 +9,11 @@ It also takes work from **Jira**, **Azure Boards**, a requirement document or
 a plain sentence, and opens the pull request on **GitHub**, **Azure Repos** or
 **Bitbucket**, whichever your `origin` remote points at:
 
+The easiest way: run `factory ui` inside your repo. A page opens in your
+browser where you fill in the settings once, type a ticket or a request,
+click **Run**, and approve tickets and plans with a button. The same from the
+terminal:
+
 ```bash
 factory init                                  # answer a few questions, once
 factory run PROJ-123                          # a Jira ticket
@@ -404,7 +409,8 @@ an approved plan.
 
 | Path | What it is |
 |---|---|
-| [bin/factory](bin/factory) | The `factory` command: `init`, `run`, `update` |
+| [bin/factory](bin/factory) | The `factory` command: `ui`, `init`, `run`, `approve`, `update` |
+| [local/studio.js](local/studio.js), [local/studio.html](local/studio.html) | `factory ui`: setup, run and approve from your browser; tested by [tests/studio.test.js](tests/studio.test.js) |
 | [scripts/init.sh](scripts/init.sh) | `factory init`: asks the questions, writes `.agent-factory.env` and `~/.agent-factory/credentials` |
 | [scripts/lib/tracker.js](scripts/lib/tracker.js) | Jira and Azure Boards: read a ticket, its approved plan, set status labels, comment, create tickets |
 | [scripts/lib/host.js](scripts/lib/host.js) | Reads the `origin` remote and opens the PR on Azure Repos or Bitbucket |

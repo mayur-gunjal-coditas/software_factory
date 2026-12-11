@@ -20,7 +20,25 @@ git clone https://github.com/mayur-gunjal-coditas/software_factory ~/.agent-fact
 echo 'export PATH="$HOME/.agent-factory/kit/bin:$PATH"' >> ~/.bashrc   # or ~/.zshrc
 ```
 
-Once per repo, inside it:
+**The easy way: the browser page.** Inside your repo, run:
+
+```bash
+factory ui
+```
+
+A page opens at `http://localhost:8090/` (only your computer can reach it).
+
+1. **Setup:** pick the agent and where your tickets live, then save. Leave
+   the install and test boxes empty to have them guessed.
+2. **What should the factory do?:** type a ticket number, a requirement file
+   or a sentence, or click one of your open GitHub issues, then click **Run**.
+3. **Progress:** shows the log, then what to do next. That can be a link to
+   the pull request, **Yes, create them** for a ticket breakdown, **Approve
+   plan and build** for a feature plan, or **Build** buttons for new tickets.
+
+Keep the terminal open while the page is in use; Ctrl+C stops it.
+
+**Or from the terminal.** Once per repo, inside it:
 
 ```bash
 factory init

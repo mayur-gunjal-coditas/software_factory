@@ -106,6 +106,16 @@ check "leftover local branch -> refuses before claiming, and keeps your branch" 
   '[ "$status" != 0 ] && ! grep -q "issue edit" "$GH_LOG" && git show-ref --verify --quiet refs/heads/factory/issue-5'
 
 new_repo
+echo n > "$t/answer"
+FACTORY_TRACKER=none FACTORY_APPROVE_FILE="$t/answer" bash "$runlocal" "add login and logout" > "$t/out" 2>&1
+check "factory ui says no -> asks through the file, nothing created" \
+  'grep -q "factory: waiting for approval: Create these 2 tickets" "$t/out" && grep -q "not approved" "$t/out" && [ ! -d factory-tickets ]'
+: > "$GH_LOG"; : > "$AGENT_LOG"
+FACTORY_APPROVE_PLAN=1 bash "$runlocal" 5 > /dev/null 2>&1
+check "factory approve -> labels the plan approved, runs no agent" \
+  'grep -q "issue edit 5.*--add-label factory:plan-approved --remove-label factory:plan-review" "$GH_LOG" && [ ! -s "$AGENT_LOG" ]'
+
+new_repo
 FACTORY_TRACKER=none FACTORY_YES=1 bash "$runlocal" "add login and logout" > /dev/null 2>&1
 check "a sentence, no ticket system -> decompose skill, two ticket files, no code run, nothing pushed" \
   'grep -q "skill=decompose" "$AGENT_LOG" && [ -f factory-tickets/01-add-login.md ] && [ -f factory-tickets/02-add-logout.md ] &&
