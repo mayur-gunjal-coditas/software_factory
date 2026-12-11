@@ -22,6 +22,7 @@ case "$*" in
   "api user"*) echo me ;;
   "api --paginate"*) [ -n "${STUB_PLAN_ID:-}" ] && echo "$STUB_PLAN_ID" ;;
   "api repos/"*"/comments/"*) printf '<!-- factory:plan -->\nApproved plan text\n' ;;
+  "issue create"*) echo "https://github.com/me/repo/issues/$((70 + $(grep -c '^issue create' "$GH_LOG")))" ;;
 esac
 exit 0
 EOF
@@ -30,7 +31,11 @@ cat > "$stub/opencode" <<'EOF'
 #!/usr/bin/env bash
 prompt="${@: -1}"
 phase=$(printf '%s' "$prompt" | sed -n 's/.*Run only the \([a-z]*\) phase.*/\1/p')
-echo "$phase token=${GH_TOKEN:-none} skill=$(printf '%s' "$prompt" | sed -n 's|.*skills/\([a-z-]*\)/SKILL.md.*|\1|p') plan=$(tail -n 1 .factory/plan.md 2>/dev/null)" >> "$AGENT_LOG"
+echo "$phase token=${GH_TOKEN:-none} skill=$(printf '%s' "$prompt" | sed -n 's|.*skills/\([a-z-]*\)/SKILL.md.*|\1|p') plan=$(grep -v '^$' .factory/plan.md 2>/dev/null | tail -n 1)" >> "$AGENT_LOG"
+case "$prompt" in *skills/decompose/*)
+  printf '# Breakdown: login\n\n## Ticket: Add login\nDepends on: none\n### Acceptance tests\n1. login ok\n\n## Ticket: Add logout\nDepends on: Add login\n' > .factory/tickets.md
+  exit 0 ;;
+esac
 case "$phase" in
   plan) echo "Plan: change app.txt" > .factory/plan.md ;;
   code) echo two > app.txt ;;
@@ -97,6 +102,72 @@ check "approved feature without a plan comment -> no agent run, needs-human" \
 new_repo
 git branch factory/issue-5
 if bash "$runlocal" 5 > /dev/null 2>&1; then status=0; else status=$?; fi
-check "leftover local branch -> refuses before claiming" '[ "$status" != 0 ] && [ ! -s "$GH_LOG" ]'
+check "leftover local branch -> refuses before claiming, and keeps your branch" \
+  '[ "$status" != 0 ] && ! grep -q "issue edit" "$GH_LOG" && git show-ref --verify --quiet refs/heads/factory/issue-5'
+
+new_repo
+FACTORY_TRACKER=none FACTORY_YES=1 bash "$runlocal" "add login and logout" > /dev/null 2>&1
+check "a sentence, no ticket system -> decompose skill, two ticket files, no code run, nothing pushed" \
+  'grep -q "skill=decompose" "$AGENT_LOG" && [ -f factory-tickets/01-add-login.md ] && [ -f factory-tickets/02-add-logout.md ] &&
+   [ "$(wc -l < "$AGENT_LOG")" -eq 1 ] && ! git ls-remote origin | grep -q factory/'
+
+ticket=factory-tickets/01-add-login.md
+: > "$AGENT_LOG"; : > "$GH_LOG"
+FACTORY_TRACKER=none FACTORY_TEST_CMD=true bash "$runlocal" "$ticket" > /dev/null 2>&1
+check "approved ticket file -> built from it (code, docs), PR opened, no issue touched" \
+  '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "code docs " ] && grep -q "plan=1. login ok" "$AGENT_LOG" &&
+   git ls-remote --exit-code origin factory/01-add-login > /dev/null && grep -q "pr create" "$GH_LOG" && ! grep -q "issue edit" "$GH_LOG"'
+
+new_repo
+FACTORY_YES=1 bash "$runlocal" docs-spec.md > /dev/null 2>&1 && status=0 || status=$?
+check "missing requirement file -> clear error, nothing run" '[ "$status" != 0 ] && [ ! -s "$AGENT_LOG" ]'
+echo "Users need login." > spec.md
+FACTORY_YES=1 bash "$runlocal" spec.md > /dev/null 2>&1
+check "requirement document, GitHub tickets -> two issues created approved, each with its plan comment" \
+  '[ "$(grep -c "^issue create" "$GH_LOG")" = 2 ] && grep -q "issue create.*--label factory:plan-approved" "$GH_LOG" &&
+   grep -q "^issue comment 71" "$GH_LOG" && grep -q "^issue comment 72" "$GH_LOG"'
+
+new_repo
+printf 'FACTORY_TEST_CMD=grep -q two app.txt && touch from-config\nGH_TOKEN=stolen\nFACTORY_X=$(touch pwned)\n' > .agent-factory.env
+git add .agent-factory.env; git commit -q -m cfg; git push -q origin main
+bash "$runlocal" 5 > /dev/null 2>&1
+check "repo config file -> settings used, never run as shell, cannot set tokens" \
+  'pushed && [ ! -e pwned ] && ! grep -q "token=stolen" "$AGENT_LOG"'
+
+# Jira, through a fake Jira server.
+new_repo
+port_file="$t/port"
+node -e '
+  const http = require("http"); const fs = require("fs");
+  const s = http.createServer((q, r) => { let b = ""; q.on("data", c => b += c); q.on("end", () => {
+    fs.appendFileSync(process.argv[2], q.method + " " + q.url + " " + b + "\n");
+    r.setHeader("Content-Type", "application/json");
+    r.end(q.method === "GET" ? JSON.stringify({ fields: { summary: "Crash", description: "boom", issuetype: { name: "Bug" }, labels: [], comment: { comments: [] } } }) : "{}");
+  }); });
+  s.listen(0, "127.0.0.1", () => fs.writeFileSync(process.argv[1], String(s.address().port)));
+  setTimeout(() => process.exit(0), 60000);
+' "$port_file" "$t/jira.log" &
+jira_pid=$!
+for _ in $(seq 50); do [ -s "$port_file" ] && break; sleep 0.1; done
+FACTORY_JIRA_URL="http://127.0.0.1:$(cat "$port_file")" JIRA_EMAIL=me@x.io JIRA_API_TOKEN=t FACTORY_TEST_CMD=true \
+  bash "$runlocal" PROJ-7 > /dev/null 2>&1
+kill "$jira_pid" 2> /dev/null || true
+check "Jira ticket -> fix-defect, branch factory/PROJ-7, title starts with the key, Jira labelled and given the PR link" \
+  'grep -q "skill=fix-defect" "$AGENT_LOG" && git ls-remote --exit-code origin factory/PROJ-7 > /dev/null &&
+   grep -q "pr create.*--title PROJ-7 fix: two" "$GH_LOG" && grep -q "PUT /rest/api/2/issue/PROJ-7 .*factory:in-progress" "$t/jira.log" &&
+   grep -q "PUT /rest/api/2/issue/PROJ-7 .*factory:verify" "$t/jira.log" && grep -q "POST /rest/api/2/issue/PROJ-7/comment .*Pull request" "$t/jira.log" &&
+   ! grep -q "issue edit" "$GH_LOG"'
+
+echo "init.sh"
+new_repo
+echo '{}' > package.json; echo '{}' > package-lock.json
+HOME="$t/home" FACTORY_YES=1 OPENROUTER_API_KEY=sk-test bash "$root/scripts/init.sh" > /dev/null 2>&1
+check "init -> team settings guessed from the repo, no secret in the repo file" \
+  'grep -qx "FACTORY_AGENT=opencode" .agent-factory.env && grep -qx "FACTORY_TEST_CMD=npm test" .agent-factory.env &&
+   grep -qx "FACTORY_INSTALL_CMD=npm ci --ignore-scripts" .agent-factory.env && ! grep -q sk-test .agent-factory.env'
+check "init -> key saved in your credentials file only" 'grep -qx "OPENROUTER_API_KEY=sk-test" "$t/home/.agent-factory/credentials"'
+HOME="$t/home" FACTORY_YES=1 FACTORY_TEST_CMD="npm run test:unit" bash "$root/scripts/init.sh" > /dev/null 2>&1
+check "init again -> changes one setting, keeps the saved key" \
+  'grep -qx "FACTORY_TEST_CMD=npm run test:unit" .agent-factory.env && grep -qx "OPENROUTER_API_KEY=sk-test" "$t/home/.agent-factory/credentials"'
 
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

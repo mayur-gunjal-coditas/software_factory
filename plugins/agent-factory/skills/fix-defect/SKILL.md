@@ -77,9 +77,14 @@ Stop if any of these is true. A human should handle it.
 - The fix would touch more than 5 files.
 - It needs a new dependency, a public API or contract change, or a database
   migration.
-- It touches authentication, authorization, secrets, cryptography, CI or
-  workflow files (`.github/`), or release or deploy config.
+- It changes CI or workflow files (`.github/`, `azure-pipelines.yml`,
+  `bitbucket-pipelines.yml`), release or deploy config, or stored secrets
+  and credentials.
 - The issue is too vague to name the expected behavior.
+
+Authentication, authorization and cryptography code is allowed. If you change
+it, add a `## Security` section to the PR body: what an attacker could try
+against the changed code, and which test shows it fails.
 
 ### 3. Reproduce (red)
 
@@ -213,5 +218,6 @@ asserting `formatDuration(0) === '0 s'`, watch it fail with `NaN s`, guard the
 zero case in `formatDuration`, run that module's tests and lint, review, and
 open a PR on `factory/issue-12`.
 
-**Stop at step 2:** "Login sometimes fails." It touches authentication and has
-no reproducible input. Comment asking for the exact steps, and end the run.
+**Stop at step 1:** "Login sometimes fails." It has no reproducible input, so
+no root cause can be named. Comment asking for the exact steps, and end the
+run.

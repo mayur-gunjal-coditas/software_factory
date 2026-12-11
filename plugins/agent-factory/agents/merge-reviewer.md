@@ -54,6 +54,11 @@ Severities:
 - No existing test was weakened, skipped, or deleted.
 - The diff stays in the issue's scope, and for a feature in the approved plan.
 - No files under `.github/`, CI config, or secrets were touched.
+- If the diff touches authentication, authorization or cryptography: it uses
+  the framework's or a known library's mechanism, the tests cover the failure
+  cases (wrong credentials, missing or expired tokens, access to another
+  user's data), and secrets are compared in constant time and never logged.
+  Any gap here is HIGH, or CRITICAL if it lets someone in.
 
 ## Output
 

@@ -69,12 +69,24 @@ Stop if any of these is true. A human should handle it.
 - The issue does not say what the feature should do clearly enough to write
   a test for it. Ask for acceptance criteria: given this input, expect this.
 - It would touch more than 8 files.
-- It needs a new dependency, a database migration, or a breaking change to a
-  public API. Adding to an API is fine; changing or removing is not.
-- It touches authentication, authorization, secrets, cryptography, payments,
-  CI or workflow files (`.github/`), or release or deploy config.
+- It needs a database migration, or a breaking change to a public API.
+  Adding to an API is fine; changing or removing is not.
+- It changes CI or workflow files (`.github/`, `azure-pipelines.yml`,
+  `bitbucket-pipelines.yml`), release or deploy config, or stored secrets
+  and credentials.
 - It is really a bug fix (say: remove `factory:feature`) or a refactor (say:
   use `factory:refactor`).
+
+A new dependency is allowed if the plan names it, with its version, under
+"Changes" and "Open questions": approving the plan approves it. In the code
+phase, add only dependencies the approved plan names.
+
+Authentication, authorization, payments and cryptography features are
+allowed. Their plan must include acceptance tests for the failure cases
+(wrong password, missing or expired token, one user reaching another's
+data), and must use the framework's or a well-known library's mechanism,
+never a hand-written one. Their PR body gets a `## Security` section: what
+an attacker could try, and which test shows it fails.
 
 ### 3. Plan
 
@@ -217,5 +229,6 @@ and that an empty list prints `[]`; change `cli/list.js` and
 `cli/list.test.js`. A human approves; the second run writes both tests, sees
 them fail, adds the flag following how `--verbose` is done, and opens the PR.
 
-**Stop at step 2:** "Add user accounts." It needs authentication, a
-migration, and many files. Say it is too large and suggest splitting it.
+**Stop at step 2:** "Add user accounts." It needs a migration and many
+files. Say it is too large, and suggest running it through the factory as a
+requirement (`factory run "add user accounts"`) so it is split into tickets.

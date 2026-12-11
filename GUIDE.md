@@ -1,12 +1,52 @@
 # Developer guide: using agent-factory
 
-agent-factory turns a GitHub issue into a pull request. You label an issue,
-and a coding agent fixes the bug, refactors the code, or builds a small
-feature you approved, proves it with tests, checks its own work, and opens a
-PR. You review and merge. The factory never merges.
+agent-factory turns a ticket or a requirement into pull requests. A coding
+agent fixes the bug, refactors the code, or builds a feature you approved,
+proves it with tests, checks its own work, and opens a PR. You review and
+merge. The factory never merges.
 
-This guide covers adding the factory to your repo, writing issues it can
-handle, reviewing its PRs, and what to do when it hands an issue back to you.
+It takes work from GitHub issues, Jira, Azure Boards, a requirement document,
+or a sentence, and opens PRs on GitHub, Azure Repos or Bitbucket.
+
+This guide covers setting it up, writing tickets it can handle, reviewing its
+PRs, and what to do when it hands a ticket back to you.
+
+## Quick start: the `factory` command
+
+Needs `git`, Node.js 18+, and bash (on Windows: Git Bash). Once per machine:
+
+```bash
+git clone https://github.com/mayur-gunjal-coditas/software_factory ~/.agent-factory/kit
+echo 'export PATH="$HOME/.agent-factory/kit/bin:$PATH"' >> ~/.bashrc   # or ~/.zshrc
+```
+
+Once per repo, inside it:
+
+```bash
+factory init
+```
+
+It asks a few questions, with defaults guessed from your repo (agent, model,
+test command, where your tickets live, and your API keys), and tells you if
+anything is missing. Commit the `.agent-factory.env` it writes so your team
+shares the settings; your keys stay in `~/.agent-factory/credentials`.
+
+Then:
+
+```bash
+factory run 12                          # GitHub issue 12 (or ticket 12 in Azure Boards)
+factory run PROJ-123                    # a Jira ticket
+factory run ado:4567                    # an Azure Boards work item
+factory run docs/login-spec.md          # a requirement document
+factory run "add authentication to the API"   # a requirement in your words
+```
+
+A requirement is first broken into small tickets. You read the breakdown and
+type `y`; the tickets are created in your ticket system (or as files in
+`factory-tickets/`), and `factory run` builds each one as its own PR. See
+[section 7](#7-without-the-workflow) for details, and
+[section 1](#1-set-up-your-repo-once-about-10-minutes) to run the factory in
+GitHub Actions instead, started by labelling issues.
 
 ## 1. Set up your repo (once, about 10 minutes)
 
@@ -79,10 +119,15 @@ The agent hands the issue back to you, without changing code, if:
 - it cannot name the expected behavior, or cannot find the root cause;
 - the fix would touch more than 5 files;
 - it needs a new dependency, a public API change or a database migration;
-- it touches authentication, secrets, cryptography, CI, `.github/`, or
-  release and deploy config;
+- it would change CI files (`.github/`, `azure-pipelines.yml`,
+  `bitbucket-pipelines.yml`), release and deploy config, or stored secrets;
 - it cannot make a test fail for the reported reason;
 - 3 fix attempts in a row fail.
+
+Authentication, authorization and cryptography code is **not** refused. A PR
+that changes it has a `## Security` section saying what an attacker could try
+and which test shows it fails, and the reviewer treats any gap there as HIGH.
+Review those PRs with extra care.
 
 ### Refactors
 
@@ -118,9 +163,16 @@ means for something new:
 
 The build reads the plan only from the factory's own comment, never from
 comments other people post. It hands the issue back if the request is too
-vague to test, would touch more than 8 files, needs a new dependency, a
-migration or a breaking API change, or touches authentication, payments,
-secrets or CI.
+vague to test, would touch more than 8 files, needs a migration or a breaking
+API change, or would change CI, deploy config or stored secrets. A new
+dependency is fine if the plan names it: approving the plan approves it.
+Authentication, payments and cryptography features are allowed; their plan
+must include tests for the failure cases (wrong password, expired token,
+another user's data) and use a known library, never a hand-written mechanism.
+
+Something bigger, like "add user accounts", is a requirement rather than a
+feature: run `factory run "add user accounts"` to have it split into tickets
+first.
 
 ### Tips
 
@@ -191,7 +243,7 @@ and what a person needs to decide, with a link to the run log.
 | The comment says | Do |
 |---|---|
 | Too vague, cannot reproduce | Add exact steps, input and expected output as a comment, then rerun |
-| Too big, or touches a sensitive area | Fix it yourself, or split it into smaller issues |
+| Too big | Run it as a requirement (`factory run "<the request>"`) to split it, or split it yourself |
 | 3 fix attempts failed | Read the attempts in the comment; they often point to the real cause |
 | Independent tests failed | The agent's change broke something; the test output is in the comment |
 | Change touches `.github/` | The factory never changes CI; do it yourself |
@@ -223,32 +275,57 @@ either fix the bug yourself or improve the issue and rerun.
 
 ### The whole factory from your terminal
 
-[scripts/run-local.sh](scripts/run-local.sh) runs the same pipeline as the
-workflow, on your machine: it claims the issue, runs the plan, code and docs
-phases with their own models, reruns your tests on a clean copy, then opens
-the PR or hands the issue back, with the same labels and comments. It needs
-`git`, `gh` (signed in) and the agent's CLI.
+`factory run` (see the [quick start](#quick-start-the-factory-command); it
+runs [scripts/run-local.sh](scripts/run-local.sh)) runs the same pipeline as
+the workflow, on your machine: it marks the ticket in progress, runs the
+plan, code and docs phases with their own models, reruns your tests on a
+clean copy, then opens the PR or hands the ticket back, with the same labels
+and comments.
 
-```bash
-git clone https://github.com/mayur-gunjal-coditas/software_factory ~/factory-kit
-cd your-repo
-export FACTORY_AGENT=opencode FACTORY_MODEL=openrouter/deepseek/deepseek-v4.1-flash-1017
-export OPENROUTER_API_KEY=...          # your key; never commit it
-export FACTORY_TEST_CMD="npm test"     # the default
-bash ~/factory-kit/scripts/run-local.sh 12
-```
+**Where the code lives** is read from your `origin` remote:
 
-It reads the same variables as the workflow (`FACTORY_AGENT`,
-`FACTORY_MODEL`, `FACTORY_MODEL_BIG`/`_CODE`/`_SMALL`, `FACTORY_TEST_CMD`),
-plus `FACTORY_INSTALL_CMD` for installing dependencies (default
-`npm ci --ignore-scripts` when there is a `package-lock.json`; set it to `""`
-to skip). Kinds work the same way: label the issue `factory:refactor` or
-`factory:feature` first. For a feature, the first run posts the plan; add
-`factory:plan-approved` and run the script again to build it.
+| Host | PRs opened with | You need |
+|---|---|---|
+| GitHub | `gh` | `gh auth login` |
+| Azure Repos | the Azure DevOps REST API | `AZURE_DEVOPS_PAT` (Code: read & write) |
+| Bitbucket Cloud | the Bitbucket REST API | `BITBUCKET_USER` and `BITBUCKET_TOKEN` (an API token), or `BITBUCKET_ACCESS_TOKEN` |
+
+Branches are pushed with your own git login. For GitHub Enterprise or a
+self-hosted server, set `FACTORY_HOST`.
+
+**Where the work comes from:**
+
+| You type | Source | Status reported as |
+|---|---|---|
+| `12` or `gh:12` | GitHub issue | Labels and comments, as in Actions |
+| `PROJ-123` or `jira:PROJ-123` | Jira (Cloud: `JIRA_EMAIL` + `JIRA_API_TOKEN`; Server: `JIRA_API_TOKEN` alone) | `factory:*` labels and comments; the PR title starts with the key, so Jira links it |
+| `ado:4567` (or `4567` when tickets live in Azure Boards) | Azure Boards (`AZURE_DEVOPS_PAT`) | `factory:*` tags and comments; on Azure Repos the PR is linked to the work item |
+| `spec.md`, `notes.txt` | A requirement document | Broken into tickets for your approval |
+| `"a sentence"` | A requirement in your words | The same |
+
+The kind of work comes from the ticket: a `factory:refactor` or
+`factory:feature` label (Jira label, Azure Boards tag) wins; otherwise a Jira
+or Azure Boards **Bug** is a bug fix and any other type (story, task) is a
+feature, which waits for plan approval. For a feature, the first run posts
+the plan as a comment; add `factory:plan-approved` and run again to build it.
+Only plans posted by you (or by the Actions workflow) are built.
+
+**Requirements** go through the [decompose](plugins/agent-factory/skills/decompose/SKILL.md)
+skill: the agent reads the requirement and your code, and writes a breakdown
+into 2 to 8 small tickets, each with acceptance tests and its dependencies.
+You see it in the terminal and type `y` to approve. Each ticket is then
+created already approved, in your ticket system (`FACTORY_TRACKER`) or as a
+file in `factory-tickets/`, and the command to build each is printed. Build
+them in order, merging each PR before the next if it depends on it.
+
+**Settings** come from the environment, then `.agent-factory.env` (written by
+`factory init`; it may only set `FACTORY_*` settings, and is read as plain
+`KEY=VALUE` lines, never run), then `~/.agent-factory/credentials` (your
+keys). `FACTORY_INSTALL_CMD` installs dependencies in each clean copy.
 
 Each stage runs in its own temporary git worktree, so your checkout and
 branches are never touched, and files your tests leave behind never reach the
-commit. The worktrees are removed when the script ends.
+commit. The worktrees are removed when the run ends.
 
 **It is less isolated than the workflow.** The agent runs on your machine as
 you: it gets no `GH_TOKEN`, but it could reach your files and your `gh` login.

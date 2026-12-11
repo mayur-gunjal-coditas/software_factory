@@ -75,10 +75,15 @@ is true:
   shown; say which tests a human should add first.
 - The refactor would touch more than 8 files, or change a public API, a
   database schema, or a file format.
-- It touches authentication, authorization, secrets, cryptography, CI or
-  workflow files (`.github/`), or release or deploy config.
+- It changes CI or workflow files (`.github/`, `azure-pipelines.yml`,
+  `bitbucket-pipelines.yml`), release or deploy config, or stored secrets
+  and credentials.
 - The issue actually asks for new behaviour, or for a bug fix. Say it needs
   `factory:feature` or no kind label instead.
+
+Authentication, authorization and cryptography code may be refactored. If you
+change it, add a `## Security` section to the PR body saying which existing
+tests cover its failure cases (wrong password, missing token, and so on).
 
 ### 3. Refactor
 

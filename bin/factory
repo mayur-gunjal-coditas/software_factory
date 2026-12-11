@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# agent-factory command line. Put this folder on your PATH:
+#   git clone https://github.com/mayur-gunjal-coditas/software_factory ~/.agent-factory/kit
+#   export PATH="$HOME/.agent-factory/kit/bin:$PATH"     (add it to your shell profile)
+set -euo pipefail
+self="$0"
+while [ -L "$self" ]; do self=$(readlink "$self"); done
+kit=$(cd "$(dirname "$self")/.." && pwd)
+
+case "${1:-help}" in
+  init) shift; exec bash "$kit/scripts/init.sh" "$@" ;;
+  run) shift; exec bash "$kit/scripts/run-local.sh" "$@" ;;
+  update) git -C "$kit" pull --ff-only ;;
+  version) git -C "$kit" log -1 --format='agent-factory %h (%cs)' ;;
+  *)
+    cat <<'EOF'
+agent-factory: turns tickets and requirements into tested, reviewed pull requests.
+
+  factory init                  set up the repo you are in (once)
+  factory run 12                a GitHub issue, or a ticket number in your ticket system
+  factory run PROJ-123          a Jira ticket
+  factory run ado:4567          an Azure Boards work item
+  factory run spec.md           a requirement document: split into tickets for you to approve
+  factory run "add a --json flag to list"     the same, in your words
+  factory update                get the latest factory
+  factory version
+
+Works with code on GitHub, Azure Repos or Bitbucket. A human always merges.
+EOF
+    ;;
+esac

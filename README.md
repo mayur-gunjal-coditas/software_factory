@@ -5,6 +5,23 @@ coding agent turns it into a tested, reviewed pull request. A human always
 merges. It works with Claude Code, OpenAI Codex, or OpenCode with any model,
 including open-source ones.
 
+It also takes work from **Jira**, **Azure Boards**, a requirement document or
+a plain sentence, and opens the pull request on **GitHub**, **Azure Repos** or
+**Bitbucket**, whichever your `origin` remote points at:
+
+```bash
+factory init                                  # answer a few questions, once
+factory run PROJ-123                          # a Jira ticket
+factory run ado:4521                          # an Azure Boards work item
+factory run 42                                # a GitHub issue
+factory run docs/spec.md                      # a requirement doc: split into tickets you approve
+factory run "add authentication to my project" # a sentence: same as a doc
+```
+
+See [GUIDE.md](GUIDE.md#quick-start-the-factory-command). The `factory` CLI
+runs on your machine; the scheduled Actions workflow below is GitHub only for
+now (Azure Pipelines and Bitbucket Pipelines templates are planned).
+
 ## Status
 
 Hackathon project. Everything below is written and checked locally, but has
@@ -72,7 +89,7 @@ other people's comments cannot replace it. See [GUIDE.md](GUIDE.md#2-write-issue
    its diff with the [merge-reviewer](plugins/agent-factory/agents/merge-reviewer.md).
    After 3 failed fix attempts it stops. Judgment calls made without a human
    are listed as rulings in the PR.
-   If the task is too big, too vague, or security-sensitive, it stops and
+   If the task is too big, too vague, or would change CI or deploy config, it stops and
    explains why. This runs as three separate agent runs, **plan**, **code**
    and **docs**, each of which can use its own model (see
    [Different models per phase](#different-models-per-phase)).
@@ -349,8 +366,8 @@ with your token kept on a local server, and adds **Approve & merge** and
 ## Use it in your coding tool directly
 
 To run the whole pipeline (claim, phases, independent test run, PR) from your
-terminal instead of Actions, use `bash scripts/run-local.sh <issue>` from
-inside your repo; see [GUIDE.md](GUIDE.md#the-whole-factory-from-your-terminal).
+terminal instead of Actions, use `factory run <ticket>` from inside your
+repo; see [GUIDE.md](GUIDE.md#the-whole-factory-from-your-terminal).
 It runs the agent on your own machine, so use it only on issues you trust. Or
 install just the skills:
 
@@ -387,7 +404,11 @@ an approved plan.
 
 | Path | What it is |
 |---|---|
-| [plugins/agent-factory/skills/](plugins/agent-factory/skills/) | The procedures the agent follows: `fix-defect`, `refine-code`, `add-feature` |
+| [bin/factory](bin/factory) | The `factory` command: `init`, `run`, `update` |
+| [scripts/init.sh](scripts/init.sh) | `factory init`: asks the questions, writes `.agent-factory.env` and `~/.agent-factory/credentials` |
+| [scripts/lib/tracker.js](scripts/lib/tracker.js) | Jira and Azure Boards: read a ticket, its approved plan, set status labels, comment, create tickets |
+| [scripts/lib/host.js](scripts/lib/host.js) | Reads the `origin` remote and opens the PR on Azure Repos or Bitbucket |
+| [plugins/agent-factory/skills/](plugins/agent-factory/skills/) | The procedures the agent follows: `fix-defect`, `refine-code`, `add-feature`, `decompose` |
 | [plugins/agent-factory/agents/merge-reviewer.md](plugins/agent-factory/agents/merge-reviewer.md) | The reviewer that scores merge confidence |
 | [scripts/claim.sh](scripts/claim.sh), [scripts/finish.sh](scripts/finish.sh) | The workflow's GitHub steps, shared by every template |
 | [scripts/run-local.sh](scripts/run-local.sh) | The whole pipeline from your terminal, in throwaway worktrees; see [GUIDE.md](GUIDE.md#7-without-the-workflow) |
@@ -401,6 +422,8 @@ an approved plan.
 | [tests/finish.test.sh](tests/finish.test.sh) | Tests for `finish.sh`, run with `bash tests/finish.test.sh` |
 | [tests/apply.test.sh](tests/apply.test.sh) | Tests for `package.sh` and `apply.sh`, including refused malicious patches |
 | [tests/board.test.js](tests/board.test.js) | Tests for the dashboard's logic, run with `node tests/board.test.js` |
+| [tests/adapters.test.js](tests/adapters.test.js) | Tests for `tracker.js` and `host.js` against a local fake server |
+| [tests/run-local.test.sh](tests/run-local.test.sh) | Tests for `factory run` and `factory init` with stub tools |
 
 ## Credits
 

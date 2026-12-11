@@ -1,22 +1,46 @@
 #!/usr/bin/env bash
-# Runs the factory for one issue from your terminal, the same way the GitHub Actions workflow does:
-# claim, agent phases, independent test run, then a PR or a hand-off to a human.
-# Usage: run-local.sh <issue-number>    Run from inside the target repo, with `gh` signed in.
-# Config: the same FACTORY_* variables as the workflow, as environment variables:
-#   FACTORY_AGENT (opencode | claude | codex | antigravity), FACTORY_MODEL, FACTORY_MODEL_BIG/_CODE/_SMALL,
-#   FACTORY_TEST_CMD (default: npm test), FACTORY_INSTALL_CMD (default: npm ci --ignore-scripts if
-#   package-lock.json exists), and the agent's API key (e.g. OPENROUTER_API_KEY).
+# Runs the factory from your terminal, the same way the GitHub Actions workflow does: claim, agent
+# phases, independent test run, then a PR or a hand-off to a human. Usually called as `factory run`.
+# Usage: run-local.sh <work>    from inside the target repo, where <work> is one of:
+#   12 | gh:12          a GitHub issue (or, when FACTORY_TRACKER is jira/ado, that system's ticket number)
+#   PROJ-123 | jira:PROJ-123     a Jira ticket          ado:4567    an Azure Boards work item
+#   spec.md              a requirement document: broken into tickets for you to approve
+#   "add a --json flag"  the same, from a sentence
+#   factory-tickets/01-x.md      an approved ticket from such a breakdown: built straight away
+# The code host (GitHub, Azure Repos, Bitbucket) is read from the `origin` remote.
+# Config: FACTORY_* variables, from the environment, .agent-factory.env in the repo (made by
+# `factory init`) and ~/.agent-factory/credentials. See GUIDE.md.
 # Each stage runs in its own throwaway git worktree, so your checkout is never touched and test
 # leftovers never reach the commit. Unlike the workflow, the agent runs on YOUR machine as you:
-# it can reach your files and your gh login. Only run it on issues whose text you trust.
+# it can reach your files and logins. Only run it on tickets whose text you trust.
 set -euo pipefail
 
-issue="${1:?usage: run-local.sh <issue-number>}"
+ref="${1:?usage: factory run <issue | PROJ-123 | ado:ID | file.md | \"a sentence\">}"
 kit=$(cd "$(dirname "$0")/.." && pwd)
-root=$(git rev-parse --show-toplevel)
+die() { echo "factory: $*" >&2; exit 1; }
+# Resolve a file argument before moving to the repo root.
+file=""
+if [ -f "$ref" ]; then file="$(cd "$(dirname "$ref")" && pwd)/$(basename "$ref")"; fi
+root=$(git rev-parse --show-toplevel 2> /dev/null) || die "run this inside a git repository"
 cd "$root"
-export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}"
-repo="$GITHUB_REPOSITORY"
+
+# Settings are read as KEY=VALUE lines, never run as shell: a cloned repo cannot run code through them.
+# The repo's file may only set FACTORY_* settings; your credentials file may also set keys and tokens.
+# Variables already in the environment win.
+load() { # file allowed-pattern
+  [ -f "$1" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    case "$line" in ''|'#'*) continue ;; esac
+    k=${line%%=*}; v=${line#*=}
+    [[ "$k" =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ "$k" =~ $2 ]] || continue
+    [ -n "${!k+x}" ] || export "$k=$v"
+  done < "$1"
+}
+load "$root/.agent-factory.env" '^FACTORY_'
+load "${FACTORY_CREDENTIALS:-$HOME/.agent-factory/credentials}" '^(FACTORY_|[A-Z0-9_]*(_API_KEY|_TOKEN|_PAT)$|JIRA_EMAIL$|BITBUCKET_USER$|ANTHROPIC_)'
+
+command -v node > /dev/null || die "Node.js 18 or later is needed"
 export AGENT="${FACTORY_AGENT:-opencode}"
 MODEL_PLAN="${FACTORY_MODEL_BIG:-${FACTORY_MODEL:-}}"
 MODEL_CODE="${FACTORY_MODEL_CODE:-${FACTORY_MODEL:-}}"
@@ -24,41 +48,62 @@ MODEL_DOCS="${FACTORY_MODEL_SMALL:-${FACTORY_MODEL:-}}"
 TEST_CMD="${FACTORY_TEST_CMD:-npm test}"
 INSTALL_CMD="${FACTORY_INSTALL_CMD-}"
 if [ -z "${FACTORY_INSTALL_CMD+x}" ] && [ -f package-lock.json ]; then INSTALL_CMD="npm ci --ignore-scripts"; fi
-
-die() { echo "run-local: $*" >&2; exit 1; }
 case "$AGENT" in opencode|claude|codex|antigravity) ;; *) die "FACTORY_AGENT must be opencode, claude, codex or antigravity, not '$AGENT'" ;; esac
 cli="$AGENT"; [ "$AGENT" = antigravity ] && cli=agy
-command -v "$cli" > /dev/null || die "the $cli CLI is not installed"
+command -v "$cli" > /dev/null || die "the $cli CLI is not installed (factory init shows how)"
 if [ "$AGENT" = opencode ] && { [ -z "$MODEL_PLAN" ] || [ -z "$MODEL_CODE" ] || [ -z "$MODEL_DOCS" ]; }; then
-  die "OpenCode needs FACTORY_MODEL (or all three FACTORY_MODEL_BIG/_CODE/_SMALL), e.g. openrouter/deepseek/deepseek-v4.1-flash-1017"
+  die "OpenCode needs FACTORY_MODEL, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017 (or run factory init)"
 fi
-branch="factory/issue-$issue"
-if git show-ref --verify --quiet "refs/heads/$branch"; then die "a local branch $branch exists from an earlier run; delete it first"; fi
 
-# The same choice the workflow makes from the issue's labels.
-labels=$(gh issue view "$issue" -R "$repo" --json labels -q '.labels[].name')
-has() { printf '%s\n' "$labels" | grep -qxF "$1"; }
-kind=bug; skill=fix-defect; phases="plan code docs"; stage=""
-if has factory:feature; then
-  kind=feature; skill=add-feature; stage=plan; phases=plan
-  if has factory:plan-approved; then stage=build; phases="code docs"; fi
-elif has factory:refactor; then
-  kind=refactor; skill=refine-code
+# --- Where the code lives ---
+remote=$(git remote get-url origin 2> /dev/null) || die "this repo has no 'origin' remote"
+IFS=$'\t' read -r host h1 h2 _ <<< "$(node "$kit/scripts/lib/host.js" parse "$remote")"
+host="${FACTORY_HOST:-$host}"
+if [ "$host" = unknown ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then host=github; fi  # GitHub Enterprise
+case "$host" in
+  github) export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-$h1}" ;;
+  azure) export FACTORY_ADO_ORG="${FACTORY_ADO_ORG:-$h1}" FACTORY_ADO_PROJECT="${FACTORY_ADO_PROJECT:-$h2}" ;;
+  bitbucket) ;;
+  *) die "cannot tell the code host from origin ($remote): set FACTORY_HOST to github, azure or bitbucket" ;;
+esac
+export FACTORY_HOST="$host"
+tracker="${FACTORY_TRACKER:-}"
+if [ -z "$tracker" ]; then
+  case "$host" in github) tracker=github ;; azure) tracker=ado ;; *) tracker=none; [ -n "${FACTORY_JIRA_URL:-}" ] && tracker=jira ;; esac
 fi
-echo "run-local: issue #$issue in $repo: $kind (${phases// / -> }) with $AGENT"
 
-# Start from the default branch as it is on GitHub, as the workflow does.
-default=$(gh repo view "$repo" --json defaultBranchRef -q .defaultBranchRef.name)
+# --- What to work on ---
+id=""
+case "$ref" in
+  gh:*|github:*) src=github; id=${ref#*:} ;;
+  jira:*) src=jira; id=${ref#jira:} ;;
+  ado:*) src=ado; id=${ref#ado:} ;;
+  *)
+    if [ -n "$file" ]; then
+      if grep -q '^## Ticket:' "$file"; then src=ticket; else src=doc; fi
+    elif [[ "$ref" =~ ^[0-9]+$ ]]; then src=$tracker; id=$ref
+    elif [[ "$ref" =~ ^[A-Z][A-Z0-9_]+-[0-9]+$ ]]; then src=jira; id=$ref
+    elif [[ "$ref" =~ \.(md|txt)$ ]]; then die "file not found: $ref"
+    elif [[ "$ref" == *" "* ]]; then src=text
+    else die "'$ref' is not a ticket, a file or a sentence"
+    fi ;;
+esac
+[ "$src" != none ] || die "'$ref' looks like a ticket number, but no ticket system is set: set FACTORY_TRACKER to github, jira or ado"
+[ "$src" != github ] || [ -n "${GITHUB_REPOSITORY:-}" ] || die "GitHub issues need GITHUB_REPOSITORY (owner/repo)"
+
+default=$(git ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\(.*\)\tHEAD$|\1|p')
+[ -n "$default" ] || die "cannot find the default branch of origin"
 git fetch -q origin "$default"
 base=$(git rev-parse FETCH_HEAD)
 
 work=$(mktemp -d)
 trees=()
+branch=""
 cleanup() {
   cd "$root"
   # ${trees[@]+...}: bash 3.2 (macOS) treats an empty array as unset under set -u.
   for t in ${trees[@]+"${trees[@]}"}; do git worktree remove --force "$t" 2> /dev/null || true; done
-  git branch -D "$branch" > /dev/null 2>&1 || true  # pushed already, or never made
+  if [ -n "$branch" ]; then git branch -D "$branch" > /dev/null 2>&1 || true; fi  # pushed already, or never made
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -69,7 +114,44 @@ fresh() { # a clean worktree of the base commit; leaves the shell inside it
 }
 install() { if [ -n "$INSTALL_CMD" ]; then bash -c "$INSTALL_CMD"; fi; }
 
-bash "$kit/scripts/claim.sh" "$issue"
+kind=bug; stage=""; ref_line=""; prefix=""; work_item=""; report_src=none
+case "$src" in
+  github)
+    labels=$(gh issue view "$id" -R "$GITHUB_REPOSITORY" --json labels -q '.labels[].name')
+    has() { printf '%s\n' "$labels" | grep -qxF "$1"; }
+    if has factory:feature; then kind=feature; stage=plan; if has factory:plan-approved; then stage=build; fi
+    elif has factory:refactor; then kind=refactor; fi
+    gh issue view "$id" -R "$GITHUB_REPOSITORY" --comments > "$work/issue.md"
+    branch="factory/issue-$id"; ref_line="Fixes #$id"; report_src=github ;;
+  jira|ado)
+    out=$(node "$kit/scripts/lib/tracker.js" fetch "$src" "$id" "$work/issue.md")
+    read -r kind stage <<< "$out"
+    [ "$kind" = feature ] || stage=""
+    report_src=$src
+    if [ "$src" = jira ]; then branch="factory/$id"; ref_line="Jira: $id"; prefix="$id "
+    elif [ "$host" = azure ]; then branch="factory/ado-$id"; ref_line="Work item: #$id"; work_item=$id
+    else branch="factory/ado-$id"; ref_line="Fixes AB#$id"; fi ;;
+  ticket)
+    kind=feature; stage=build; id=$(basename "$file" .md)
+    cp "$file" "$work/issue.md"; branch="factory/$id"; ref_line="From the approved ticket $id" ;;
+  doc) kind=decompose; { echo "# Requirement document: $(basename "$file")"; echo; cat "$file"; } > "$work/issue.md" ;;
+  text) kind=decompose; printf '# Requirement\n\n%s\n' "$ref" > "$work/issue.md" ;;
+esac
+case "$kind" in
+  feature) skill=add-feature; phases=plan; if [ "$stage" = build ]; then phases="code docs"; fi ;;
+  refactor) skill=refine-code; phases="plan code docs" ;;
+  decompose) skill=decompose; phases=plan ;;
+  *) skill=fix-defect; phases="plan code docs" ;;
+esac
+if [ -n "$branch" ] && git show-ref --verify --quiet "refs/heads/$branch"; then
+  branch_left="$branch"; branch=""; die "a local branch $branch_left exists from an earlier run; delete it first"
+fi
+echo "factory: ${src}${id:+ $id}: $kind (${phases// / -> }) with $AGENT; code on $host"
+
+case "$report_src" in
+  github) bash "$kit/scripts/claim.sh" "$id" ;;
+  jira|ado) node "$kit/scripts/lib/tracker.js" report "$src" "$id" in-progress ;;
+esac
 
 # --- The agent's worktree ---
 fresh agent
@@ -77,37 +159,88 @@ mkdir -p .factory/kit
 cp -R "$kit/plugins" .factory/kit/
 exclude=$(git rev-parse --git-path info/exclude); mkdir -p "$(dirname "$exclude")"
 grep -qxF '.factory/' "$exclude" 2> /dev/null || echo '.factory/' >> "$exclude"
-gh issue view "$issue" -R "$repo" --comments > .factory/issue.md
+cp "$work/issue.md" .factory/issue.md
 if [ "$stage" = build ]; then
-  # The approved plan: the newest plan comment posted by the workflow, or by you from run-local.
-  me=$(gh api user -q .login)
-  id=$(gh api --paginate "repos/$repo/issues/$issue/comments" \
-    --jq ".[] | select((.user.login == \"github-actions[bot]\" or .user.login == \"$me\") and (.body | startswith(\"<!-- factory:plan -->\"))) | .id" | tail -n 1)
-  if [ -n "$id" ]; then
-    gh api "repos/$repo/issues/comments/$id" --jq .body > .factory/plan.md
-  else
-    echo "There is no factory plan on this issue to build. Label it factory:backlog to get one." > .factory/stop.md
-  fi
+  # The approved plan. Only a plan you or the workflow posted counts: anyone can comment on a ticket.
+  case "$src" in
+    github)
+      me=$(gh api user -q .login)
+      cid=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$id/comments" \
+        --jq ".[] | select((.user.login == \"github-actions[bot]\" or .user.login == \"$me\") and (.body | startswith(\"<!-- factory:plan -->\"))) | .id" | tail -n 1)
+      if [ -n "$cid" ]; then gh api "repos/$GITHUB_REPOSITORY/issues/comments/$cid" --jq .body > .factory/plan.md; fi ;;
+    jira|ado) node "$kit/scripts/lib/tracker.js" plan "$src" "$id" .factory/plan.md || true ;;
+    ticket) cp "$file" .factory/plan.md ;;
+  esac
+  [ -s .factory/plan.md ] || echo "There is no approved factory plan for this ticket to build. Run the factory on it without factory:plan-approved to get one." > .factory/stop.md
 fi
-install
+[ "$kind" = decompose ] || install
 
-prompt="Read .factory/kit/plugins/agent-factory/skills/$skill/SKILL.md and follow it exactly for GitHub issue #$issue. The issue text is in .factory/issue.md. For the review step, read .factory/kit/plugins/agent-factory/agents/merge-reviewer.md and do that review yourself."
+prompt="Read .factory/kit/plugins/agent-factory/skills/$skill/SKILL.md and follow it exactly. The ticket text is in .factory/issue.md. For the review step, read .factory/kit/plugins/agent-factory/agents/merge-reviewer.md and do that review yourself."
 phase() { # name, model
   [ -s .factory/stop.md ] && return 0
   case " $phases " in *" $1 "*) ;; *) return 0 ;; esac
-  echo "run-local: $1 phase on ${2:-default model}"
+  echo "factory: $1 phase on ${2:-default model}"
   # No GitHub token in the agent's environment; it hands off through .factory/ files as in Actions.
   case "$AGENT" in
     opencode) env -u GH_TOKEN -u GITHUB_TOKEN opencode run --model "$2" --agent build --auto "$prompt Run only the $1 phase." ;;
-    claude) env -u GH_TOKEN -u GITHUB_TOKEN claude -p "Use the $skill skill from the agent-factory plugin for GitHub issue #$issue. The issue text is in .factory/issue.md. For the review step, use the merge-reviewer subagent. Run only the $1 phase." \
+    claude) env -u GH_TOKEN -u GITHUB_TOKEN claude -p "Use the $skill skill from the agent-factory plugin. The ticket text is in .factory/issue.md. For the review step, use the merge-reviewer subagent. Run only the $1 phase." \
         --plugin-dir .factory/kit/plugins/agent-factory --permission-mode dontAsk \
         --allowedTools "Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git stash:*),Bash(npm:*),Bash(npx:*),Bash(node:*)" \
         --max-turns 80 --no-session-persistence ${2:+--model "$2"} ;;
     codex) env -u GH_TOKEN -u GITHUB_TOKEN codex exec --full-auto ${2:+-m "$2"} "$prompt Run only the $1 phase." ;;
     antigravity) env -u GH_TOKEN -u GITHUB_TOKEN agy -p "$prompt Run only the $1 phase." ${2:+--model "$2"} --dangerously-skip-permissions --print-timeout 20m ;;
-  esac || echo "run-local: the $1 phase exited with an error" >&2
+  esac || echo "factory: the $1 phase exited with an error" >&2
 }
 phase plan "$MODEL_PLAN"; phase code "$MODEL_CODE"; phase docs "$MODEL_DOCS"
+
+# --- A requirement: approve the breakdown, then create the tickets ---
+if [ "$kind" = decompose ]; then
+  if [ -s .factory/stop.md ]; then echo "factory: the agent stopped:"; cat .factory/stop.md; exit 0; fi
+  [ -s .factory/tickets.md ] || die "the agent wrote no breakdown (.factory/tickets.md)"
+  cp .factory/tickets.md "$work/tickets.md"
+  mkdir "$work/t"
+  awk -v d="$work/t" '/^## Ticket: /{n++; f=sprintf("%s/%02d.md", d, n)} n{print > f}' "$work/tickets.md"
+  ls "$work"/t/*.md > /dev/null 2>&1 || die "the breakdown has no '## Ticket:' sections"
+  cat "$work/tickets.md"
+  if [ "${FACTORY_YES:-}" != 1 ]; then
+    { [ -r /dev/tty ] && [ -w /dev/tty ]; } || die "no terminal to ask for approval; set FACTORY_YES=1 to approve without asking"
+    printf '\nCreate these %s tickets%s? [y/N] ' "$(ls "$work"/t/*.md | wc -l | tr -d ' ')" "$( [ "$tracker" = none ] && echo " as files in factory-tickets/" || echo " in $tracker")" > /dev/tty
+    read -r answer < /dev/tty
+    case "$answer" in y|Y|yes) ;; *) echo "factory: not approved; nothing was created."; exit 0 ;; esac
+  fi
+  cd "$root"
+  refs=()
+  if [ "$tracker" = github ]; then
+    gh label create factory:feature -R "$GITHUB_REPOSITORY" --color 1D76DB --force > /dev/null
+    gh label create factory:plan-approved -R "$GITHUB_REPOSITORY" --color 0E8A16 --force > /dev/null
+  fi
+  for t in "$work"/t/*.md; do
+    title=$(head -n 1 "$t" | sed 's/^## Ticket: *//')
+    # Each ticket is created already approved, with its plan as a comment, so `factory run` builds it.
+    case "$tracker" in
+      github)
+        url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file "$t" --label factory:feature --label factory:plan-approved)
+        n=${url##*/}
+        { echo '<!-- factory:plan -->'; cat "$t"; } > "$work/c.md"
+        gh issue comment "$n" -R "$GITHUB_REPOSITORY" --body-file "$work/c.md" > /dev/null
+        refs+=("$n") ;;
+      jira|ado)
+        n=$(node "$kit/scripts/lib/tracker.js" create "$tracker" "$title" "$t" factory:feature,factory:plan-approved)
+        { echo '(agent-factory plan)'; cat "$t"; } > "$work/c.md"
+        node "$kit/scripts/lib/tracker.js" comment "$tracker" "$n" "$work/c.md"
+        refs+=("$tracker:$n") ;;
+      *)
+        slug=$(printf '%s' "$title" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//' | cut -c1-40)
+        mkdir -p factory-tickets
+        dest="factory-tickets/$(basename "$t" .md)-$slug.md"
+        cp "$t" "$dest"; refs+=("$dest") ;;
+    esac
+  done
+  echo "factory: approved. Build the tickets in order; if one depends on another, merge its PR first:"
+  for r in "${refs[@]}"; do echo "  factory run $r"; done
+  exit 0
+fi
+
 bash "$kit/scripts/package.sh" "$work/out" "$base"
 
 # --- Independent test run, on a clean worktree ---
@@ -116,7 +249,7 @@ bash "$kit/scripts/apply.sh" "$work/out"
 verdict=skip
 if [ ! -s .factory/stop.md ] && [ -s .factory/pr-title.txt ] && [ -n "$(git status --porcelain)" ]; then
   install
-  echo "run-local: rerunning '$TEST_CMD' on a clean worktree"
+  echo "factory: rerunning '$TEST_CMD' on a clean worktree"
   if bash -c "$TEST_CMD" > "$work/test.log" 2>&1; then verdict=pass; else verdict=fail; fi
   tail -n 20 "$work/test.log"
 fi
@@ -133,6 +266,8 @@ if [ "$MODEL_PLAN" != "$MODEL_CODE" ] || [ "$MODEL_DOCS" != "$MODEL_CODE" ]; the
   FACTORY_MODEL="plan ${MODEL_PLAN:-default}, code ${MODEL_CODE:-default}, docs ${MODEL_DOCS:-default}"
 fi
 stage_env=""; [ "$stage" = plan ] && stage_env=plan
-FACTORY_MODEL="$FACTORY_MODEL" FACTORY_KIND="$kind" FACTORY_STAGE="$stage_env" \
-  bash "$kit/scripts/finish.sh" "$issue"
-echo "run-local: done. See issue #$issue."
+FACTORY_MODEL="$FACTORY_MODEL" FACTORY_KIND="$kind" FACTORY_STAGE="$stage_env" FACTORY_SOURCE="$report_src" \
+  FACTORY_BRANCH="$branch" FACTORY_REF_LINE="$ref_line" FACTORY_TITLE_PREFIX="$prefix" \
+  FACTORY_BASE_BRANCH="$default" FACTORY_WORK_ITEM="$work_item" \
+  bash "$kit/scripts/finish.sh" "$id"
+echo "factory: done."
