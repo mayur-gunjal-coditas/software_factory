@@ -35,7 +35,9 @@ it). The repo you started it in is your first project; add more under
 - **Agents & models:** a model for each agent (planner, builder, reviewers,
   docs writer) and how many times review findings go back to the builder.
 - **New request:** type a ticket number, a requirement file or a sentence, or
-  click one of your open GitHub issues, then click **Run the factory**.
+  click one of your open GitHub issues, then click **Run the factory**. A
+  whole ticket pasted in (several lines) is saved under
+  `~/.agent-factory/tickets/` and run like a `.md` requirement.
 - **Overview:** run counts, the current run as five stage cards (Planner,
   Builder, Reviewers, Tests, Pull request), agent activity, live output, and
   cost by agent.

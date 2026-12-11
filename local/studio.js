@@ -202,7 +202,18 @@ async function post(req, res, route) {
     }
     r = startRun(project, 'setup', 'Save settings', 'init.sh', [], env);
   } else {
-    const work = typeof b.work === 'string' ? b.work.replace(/\s+/g, ' ').trim() : '';
+    const raw = typeof b.work === 'string' ? b.work.trim() : '';
+    if (raw.length > 200000) return json(res, 400, { message: 'The ticket text is over 200,000 characters; save it as a file and give its path.' });
+    let work = raw.replace(/\s+/g, ' ');
+    let title = work;
+    // A pasted ticket (several lines, or long): saved as a requirement file, kept so Retry can reuse it.
+    if (/\n/.test(raw) || work.length > 2000) {
+      title = raw.split('\n')[0].replace(/^[#\s]+/, '').trim().slice(0, 120) || 'Pasted ticket';
+      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'ticket';
+      fs.mkdirSync(path.join(HOME, 'tickets'), { recursive: true });
+      work = slash(path.join(HOME, 'tickets', slug + '.md'));
+      fs.writeFileSync(work, raw + '\n');
+    }
     // An uploaded plan of your own: the run skips the planner. With no ticket, the plan is the ticket.
     let planPath = '';
     if (b.plan) {
@@ -216,10 +227,10 @@ async function post(req, res, route) {
     if ((!work && !planPath) || work.length > 2000 || work.startsWith('-')) return json(res, 400, { message: 'Say what to work on.' });
     const from = ['code', 'review', 'docs', 'tests'].includes(b.from) ? b.from : '';
     if (from && planPath) return json(res, 400, { message: 'Retry a step, or upload a plan, not both.' });
-    if (from) r = startRun(project, 'run', `${work} (retry from ${from})`, 'run-local.sh', [work], { FACTORY_FROM: from });
+    if (from) r = startRun(project, 'run', `${title} (retry from ${from})`, 'run-local.sh', [work], { FACTORY_FROM: from });
     else r = planPath
-      ? startRun(project, 'run', work || 'Plan: ' + path.basename(planPath), 'run-local.sh', [work || slash(planPath)], { FACTORY_PLAN_FILE: slash(planPath) })
-      : startRun(project, 'run', work, 'run-local.sh', [work], {});
+      ? startRun(project, 'run', title || 'Plan: ' + path.basename(planPath), 'run-local.sh', [work || slash(planPath)], { FACTORY_PLAN_FILE: slash(planPath) })
+      : startRun(project, 'run', title, 'run-local.sh', [work], {});
     if (!r && planPath) fs.rmSync(path.dirname(planPath), { recursive: true, force: true });
   }
   if (!r) return json(res, 409, { message: 'This project is still busy with a run. Wait for it, or stop it.' });

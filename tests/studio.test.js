@@ -146,6 +146,17 @@ function startConsole(cwd, env) {
     assert.strictEqual(run.work, 'add a limit');
   });
 
+  await test('a pasted multi-line ticket over 2,000 characters runs from a saved file titled by its first line', async () => {
+    const text = '# OTP: Fall back to a second SMS provider\nBackground\n' + 'x '.repeat(1500);
+    const r = await post(port, '/api/run', { project: 0, work: text });
+    assert.strictEqual(r.status, 200);
+    const run = await waitRun(r.body.run);
+    assert.strictEqual(run.title, 'OTP: Fall back to a second SMS provider');
+    assert.ok(run.work.endsWith('/tickets/otp-fall-back-to-a-second-sms-provider.md'), run.work);
+    assert.strictEqual(fs.readFileSync(run.work, 'utf8'), text.trim() + '\n');
+    assert.strictEqual((await post(port, '/api/run', { project: 0, work: 'y'.repeat(200001) })).status, 400);
+  });
+
   await test('run with an uploaded plan: refuses other file types; the plan is the ticket; temp copy removed after', async () => {
     const data = Buffer.from('### Steps\n1. change it\n').toString('base64');
     assert.strictEqual((await post(port, '/api/run', { project: 0, work: '', plan: { name: 'x.exe', data } })).status, 400);
