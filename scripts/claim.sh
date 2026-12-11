@@ -10,5 +10,5 @@ repo="$GITHUB_REPOSITORY"
 gh label create factory:in-progress -R "$repo" --color FBCA04 --force >/dev/null
 gh label create factory:verify -R "$repo" --color 0E8A16 --force >/dev/null
 gh label create factory:needs-human -R "$repo" --color D93F0B --force >/dev/null
-gh issue edit "$issue" -R "$repo" --remove-label factory:backlog --add-label factory:in-progress
+gh issue edit "$issue" -R "$repo" --remove-label factory:backlog,factory:needs-human --add-label factory:in-progress
 bash "$(dirname "$0")/project-sync.sh" "$issue" "In progress"

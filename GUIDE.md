@@ -141,7 +141,8 @@ and what a person needs to decide, with a link to the run log.
 | Could not push branch | Delete the old `factory/issue-<N>` branch, then rerun |
 | The agent job ended with `failure` or `cancelled` | Open the run log; often a missing secret, a model rate limit or a timeout |
 
-**To rerun:** remove `factory:needs-human`, then add `factory:backlog` again.
+**To rerun:** add `factory:backlog` again. The `factory:needs-human` label is
+removed for you.
 If an earlier PR for the issue exists, close it and delete its branch first.
 
 **To reject a PR:** close it with a comment saying why, delete the branch, and
