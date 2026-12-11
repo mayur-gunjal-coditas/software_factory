@@ -223,6 +223,7 @@ function analyze(r) {
 }
 
 // ---------- state ----------
+const answerDrafts = {}; // run id -> answers typed but not sent; kept across redraws
 let S = { projects: [], runs: [] }, P = Number(localStorage.getItem('af-project') || 0), timer = null, detail = null;
 const proj = () => S.projects[P];
 const projRuns = () => S.runs.filter((r) => proj() && r.project === proj().path);
@@ -248,8 +249,13 @@ function stageCards(a) {
 function actions(r, a) {
   const box = (cls, ...k) => h('div', { class: 'action ' + cls }, ...k);
   if (r.waiting) {
-    const send = (body) => api('/api/answer', { run: r.id, ...body }).then(poll).catch((e) => toast(e.message));
-    const ta = h('textarea', { id: 'answers', 'aria-label': 'Your answers to the open questions' });
+    // Redraw right after a click: the run has moved on, and the box must not show the old plan.
+    const send = (body) => api('/api/answer', { run: r.id, ...body })
+      .then(() => { delete answerDrafts[r.id]; document.activeElement.blur(); })
+      .catch((e) => toast(e.message))
+      .then(() => runView.load && runView.load());
+    const ta = h('textarea', { id: 'answers', 'aria-label': 'Your answers to the open questions' }, answerDrafts[r.id] || '');
+    ta.oninput = () => { answerDrafts[r.id] = ta.value; };
     return box('', h('p', {}, h('b', {}, 'Read the plan. Nothing is built until you approve it.')),
       h('pre', { class: 'out' }, a.plan || 'The plan is in the log below.'),
       a.questions ? h('div', {}, h('p', {}, h('b', {}, 'Open questions')), h('pre', { class: 'out' }, a.questions)) : null,
@@ -540,7 +546,7 @@ function poll() {
   timer = setTimeout(async () => {
     // Never redraw under someone typing (answers, settings).
     const f = document.activeElement;
-    if (f && (f.tagName === 'TEXTAREA' || f.tagName === 'INPUT' || f.tagName === 'SELECT') || ($('answers') && $('answers').value)) { poll(); return; }
+    if (f && (f.tagName === 'TEXTAREA' || f.tagName === 'INPUT' || f.tagName === 'SELECT')) { poll(); return; }
     const [, view, id] = (location.hash || '#/overview').split('/');
     if (view === 'run' && id && runView.load) { await runView.load(); try { await refresh(); } catch { /* shown next time */ } poll(); return; }
     if (view === 'overview' || view === 'runs' || !view) { route(); return; }
