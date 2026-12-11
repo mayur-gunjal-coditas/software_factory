@@ -402,6 +402,77 @@ log shows each phase and the model it used. To watch on a board instead, open
   `antigravity`, add its secret (see [section 1](#1-set-up-your-repo-once-about-10-minutes)),
   and rerun issue 1.
 
+### Or test from your terminal with run-local.sh
+
+The same five issues can be run from your machine with
+[run-local.sh](#the-whole-factory-from-your-terminal) instead of Actions. You
+need `git`, `gh` signed in (`gh auth login`), Node, and the agent's CLI; on
+Windows, use Git Bash.
+
+1. **Turn off the fork's workflow while you test locally:** Actions →
+   *agent-factory* → ⋯ → **Disable workflow**. Otherwise the labels you add
+   also start runs in Actions, and both would work on the same issue. Turn it
+   back on when you are done.
+2. **Get the fork, the kit, and the agent:**
+
+   ```bash
+   git clone https://github.com/mayur-gunjal-coditas/ECC ecc-fork
+   git clone https://github.com/mayur-gunjal-coditas/software_factory factory-kit
+   npm install -g opencode-ai@1.19.6
+   cd ecc-fork
+   ```
+
+3. **Set the same configuration as the fork's Actions variables**, as
+   environment variables in that terminal:
+
+   ```bash
+   export FACTORY_AGENT=opencode
+   export FACTORY_MODEL=openrouter/deepseek/deepseek-v4.1-flash-1017
+   export FACTORY_TEST_CMD="node tests/lib/utils.test.js"
+   export OPENROUTER_API_KEY=...   # your key; never commit it or paste it in an issue
+   ```
+
+   ECC has a `package-lock.json`, so the script installs dependencies with
+   `npm ci --ignore-scripts` in each clean copy; no extra setting is needed.
+4. **Open the issues from [Run the five test issues](#run-the-five-test-issues)**,
+   with their kind labels only. `run-local.sh` does not need
+   `factory:backlog`; it reads the kind from the labels.
+5. **Run each one** by its issue number:
+
+   ```bash
+   bash ../factory-kit/scripts/run-local.sh <N>
+   ```
+
+   For the feature (issue 4), run it once to get the plan, read the plan
+   comment, then approve it and run again:
+
+   ```bash
+   gh issue edit <N> --add-label factory:plan-approved
+   bash ../factory-kit/scripts/run-local.sh <N>
+   ```
+
+   For issue 5, add `factory:feature` and `factory:plan-approved`, then run
+   the script once.
+
+The issues should end exactly as in
+[What each run should end with](#what-each-run-should-end-with), with three
+differences:
+
+- The terminal shows each phase, its model, and the last lines of the
+  independent test run.
+- Comments have no "Run log" link, and the plan comment and PR are posted
+  from your own GitHub account rather than the Actions bot.
+- After every run, your `ecc-fork` checkout is unchanged: `git status` is
+  clean, you are still on `main`, and `git worktree list` shows one entry.
+
+A plan posted by `run-local.sh` comes from your account, so only
+`run-local.sh` will build it; the Actions workflow accepts only plans posted
+by its own bot. To move a feature to Actions, label it `factory:backlog` to get
+a new plan there.
+
+If the script stops with "a local branch factory/issue-N exists", an earlier
+run was interrupted: delete it with `git branch -D factory/issue-<N>`.
+
 ### Clean up
 
 Close or merge the PRs, delete the `factory/issue-<N>` branches, and close the
