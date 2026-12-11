@@ -131,12 +131,18 @@ let info = {}, timer = null, then = null;
 
 async function api(path, body) {
   const opts = body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agent-Factory': '1' }, body: JSON.stringify(body) } : {};
-  const r = await fetch(path, opts);
+  let r;
+  try { r = await fetch(path, opts); } catch {
+    throw new Error('The factory is not running. In Git Bash, inside your repo, run: factory ui   (then use the page it opens)');
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.message || 'Request failed (' + r.status + ')');
   return j;
 }
-function error(e) { $('error').textContent = e ? e.message || String(e) : ''; }
+function error(e) {
+  $('error').textContent = e ? e.message || String(e) : '';
+  if (e) $('error').scrollIntoView({ block: 'nearest' });
+}
 
 function showFields() {
   const t = $('FACTORY_TRACKER').value, agent = $('FACTORY_AGENT').value;
