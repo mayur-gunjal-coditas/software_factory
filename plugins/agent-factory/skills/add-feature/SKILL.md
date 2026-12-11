@@ -46,8 +46,28 @@ second. When the prompt names a phase, do **only** that phase:
   `.factory/plan.md`, `.factory/evidence.md` and `git diff`. Copy the evidence
   as given, never invent a result.
 
-With no phase named (outside the workflow), write the plan, post it with
-`gh issue comment <N>`, and end the run: a human must approve it first.
+With no phase named, write the plan and end the run: a human must approve
+it first.
+
+**The plan is approved before any code.** End `.factory/plan.md` with:
+
+```markdown
+### Test cases
+1. <input or state> -> <expected result>   (test file: <path>)
+<the main case, then edge cases: empty and boundary values, invalid input,
+failure paths; for security-relevant code, the attack cases>
+
+### Open questions
+1. <a question a human can answer in a sentence, with the assumption the plan
+   makes until then>
+<or "None">
+```
+
+When something in the ticket is unclear, do not stop: write your best plan,
+state what you assumed, and ask under Open questions. If `.factory/issue.md`
+ends with `## Answers` sections, the human answered your questions: follow
+them and rewrite the plan. In the code phase, write the plan's test cases
+first, including every edge case, and see them fail before the code exists.
 
 ### 1. Intake
 
@@ -66,8 +86,6 @@ With no phase named (outside the workflow), write the plan, post it with
 
 Stop if any of these is true. A human should handle it.
 
-- The issue does not say what the feature should do clearly enough to write
-  a test for it. Ask for acceptance criteria: given this input, expect this.
 - It would touch more than 8 files.
 - It needs a database migration, or a breaking change to a public API.
   Adding to an API is fine; changing or removing is not.
@@ -110,7 +128,8 @@ the next run sees only it and the issue, so be complete and concrete:
 <what a reader might expect but this plan leaves out, or "Nothing">
 
 ### Open questions
-<decisions the approver should check, each with the choice you made, or "None">
+1. <a question for the approver, with the choice the plan makes until then>
+<or "None">
 ```
 
 Keep it short: a reviewer should read it in two minutes.
@@ -212,12 +231,6 @@ need to decide. Then end the run. The workflow posts it as a comment and moves
 the issue to `factory:needs-human`. Outside the workflow, post it yourself
 with `gh issue comment <N>`.
 
-If you stopped because the ticket is unclear, end `stop.md` with a
-`## Questions` section: numbered questions a human can answer in a sentence
-each. The factory shows them and reruns with the answers added to
-`.factory/issue.md` under `## Answers`; treat those answers as part of the
-ticket.
-
 ## Hard Rules
 
 - Build only the approved plan. Never write code in the `plan` phase.
@@ -236,5 +249,5 @@ and that an empty list prints `[]`; change `cli/list.js` and
 them fail, adds the flag following how `--verbose` is done, and opens the PR.
 
 **Stop at step 2:** "Add user accounts." It needs a migration and many
-files. Say it is too large, and suggest running it through the factory as a
-requirement (`factory run "add user accounts"`) so it is split into tickets.
+files. Say it is too large, and suggest smaller tickets a human can file one
+at a time: sign-up, then login, then password reset.

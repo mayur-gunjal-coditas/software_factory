@@ -4,9 +4,10 @@
 # Usage: run-local.sh <work>    from inside the target repo, where <work> is one of:
 #   12 | gh:12          a GitHub issue (or, when FACTORY_TRACKER is jira/ado, that system's ticket number)
 #   PROJ-123 | jira:PROJ-123     a Jira ticket          ado:4567    an Azure Boards work item
-#   spec.md              a requirement document: broken into tickets for you to approve
-#   "add a --json flag"  the same, from a sentence
-#   factory-tickets/01-x.md      an approved ticket from such a breakdown: built straight away
+#   spec.md | spec.docx  a requirement in a Markdown, text or Word file
+#   "add a --json flag"  a requirement in your words
+# Every ticket gets a plan first (test cases with edge cases, open questions). You approve it, or
+# answer its questions and get a revised plan, before any code is written. The plan stays here.
 # The code host (GitHub, Azure Repos, Bitbucket) is read from the `origin` remote.
 # Config: FACTORY_* variables, from the environment, .agent-factory.env in the repo (made by
 # `factory init`) and ~/.agent-factory/credentials. See GUIDE.md.
@@ -15,7 +16,7 @@
 # it can reach your files and logins. Only run it on tickets whose text you trust.
 set -euo pipefail
 
-ref="${1:?usage: factory run <issue | PROJ-123 | ado:ID | file.md | \"a sentence\">}"
+ref="${1:?usage: factory run <issue | PROJ-123 | ado:ID | file.md | file.docx | \"a sentence\">}"
 kit=$(cd "$(dirname "$0")/.." && pwd)
 die() { echo "factory: $*" >&2; exit 1; }
 # Resolve a file argument before moving to the repo root.
@@ -80,28 +81,16 @@ case "$ref" in
   jira:*) src=jira; id=${ref#jira:} ;;
   ado:*) src=ado; id=${ref#ado:} ;;
   *)
-    if [ -n "$file" ]; then
-      if grep -q '^## Ticket:' "$file"; then src=ticket; else src=doc; fi
+    if [ -n "$file" ]; then src=doc
     elif [[ "$ref" =~ ^[0-9]+$ ]]; then src=$tracker; id=$ref
     elif [[ "$ref" =~ ^[A-Z][A-Z0-9_]+-[0-9]+$ ]]; then src=jira; id=$ref
-    elif [[ "$ref" =~ \.(md|txt)$ ]]; then die "file not found: $ref"
+    elif [[ "$ref" =~ \.(md|txt|docx)$ ]]; then die "file not found: $ref"
     elif [[ "$ref" == *" "* ]]; then src=text
     else die "'$ref' is not a ticket, a file or a sentence"
     fi ;;
 esac
 [ "$src" != none ] || die "'$ref' looks like a ticket number, but no ticket system is set: set FACTORY_TRACKER to github, jira or ado"
 [ "$src" != github ] || [ -n "${GITHUB_REPOSITORY:-}" ] || die "GitHub issues need GITHUB_REPOSITORY (owner/repo)"
-
-# `factory approve <ticket>`: approve the plan the factory posted, so the next run builds it.
-if [ "${FACTORY_APPROVE_PLAN:-}" = 1 ]; then
-  case "$src" in
-    github) gh issue edit "$id" -R "$GITHUB_REPOSITORY" --add-label factory:plan-approved --remove-label factory:plan-review > /dev/null ;;
-    jira|ado) node "$kit/scripts/lib/tracker.js" report "$src" "$id" plan-approved ;;
-    *) die "only a ticket has a plan to approve" ;;
-  esac
-  echo "factory: plan approved for $src $id. Build it with: factory run $ref"
-  exit 0
-fi
 
 default=$(git ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\(.*\)\tHEAD$|\1|p')
 [ -n "$default" ] || die "cannot find the default branch of origin"
@@ -127,35 +116,43 @@ fresh() { # a clean worktree of the base commit; leaves the shell inside it
 }
 install() { if [ -n "$INSTALL_CMD" ]; then bash -c "$INSTALL_CMD"; fi; }
 
-kind=bug; stage=""; ref_line=""; prefix=""; work_item=""; report_src=none
+kind=bug; ref_line=""; prefix=""; work_item=""; report_src=none
 case "$src" in
   github)
     labels=$(gh issue view "$id" -R "$GITHUB_REPOSITORY" --json labels -q '.labels[].name')
     has() { printf '%s\n' "$labels" | grep -qxF "$1"; }
-    if has factory:feature; then kind=feature; stage=plan; if has factory:plan-approved; then stage=build; fi
-    elif has factory:refactor; then kind=refactor; fi
+    if has factory:feature; then kind=feature; elif has factory:refactor; then kind=refactor; fi
     gh issue view "$id" -R "$GITHUB_REPOSITORY" --comments > "$work/issue.md"
     branch="factory/issue-$id"; ref_line="Fixes #$id"; report_src=github ;;
   jira|ado)
     out=$(node "$kit/scripts/lib/tracker.js" fetch "$src" "$id" "$work/issue.md")
-    read -r kind stage <<< "$out"
-    [ "$kind" = feature ] || stage=""
+    kind=${out%% *}
     report_src=$src
     if [ "$src" = jira ]; then branch="factory/$id"; ref_line="Jira: $id"; prefix="$id "
     elif [ "$host" = azure ]; then branch="factory/ado-$id"; ref_line="Work item: #$id"; work_item=$id
     else branch="factory/ado-$id"; ref_line="Fixes AB#$id"; fi ;;
-  ticket)
-    kind=feature; stage=build; id=$(basename "$file" .md)
-    cp "$file" "$work/issue.md"; branch="factory/$id"; ref_line="From the approved ticket $id" ;;
-  doc) kind=decompose; { echo "# Requirement document: $(basename "$file")"; echo; cat "$file"; } > "$work/issue.md" ;;
-  text) kind=decompose; printf '# Requirement\n\n%s\n' "$ref" > "$work/issue.md" ;;
+  doc|text)
+    # A requirement from a file or a sentence: planned and built like a feature ticket.
+    kind=feature
+    if [ "$src" = doc ]; then
+      id=$(basename "$file"); id=${id%.*}
+      case "$file" in
+        *.docx) { echo "# $(basename "$file")"; echo; node "$kit/scripts/lib/docx.js" "$file"; } > "$work/issue.md" ;;
+        *) { echo "# $(basename "$file")"; echo; cat "$file"; } > "$work/issue.md" ;;
+      esac
+    else
+      id=$(printf '%s' "$ref" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//' | cut -c1-40)
+      printf '# Requirement\n\n%s\n' "$ref" > "$work/issue.md"
+    fi
+    id=$(printf '%s' "$id" | tr -cs 'A-Za-z0-9._-' '-')
+    branch="factory/$id"; ref_line="Requirement: $ref" ;;
 esac
 case "$kind" in
-  feature) skill=add-feature; phases=plan; if [ "$stage" = build ]; then phases="code review docs"; fi ;;
-  refactor) skill=refine-code; phases="plan code review docs" ;;
-  decompose) skill=decompose; phases=plan ;;
-  *) skill=fix-defect; phases="plan code review docs" ;;
+  feature) skill=add-feature ;;
+  refactor) skill=refine-code ;;
+  *) skill=fix-defect ;;
 esac
+phases="plan code review docs"
 if [ -n "$branch" ] && git show-ref --verify --quiet "refs/heads/$branch"; then
   branch_left="$branch"; branch=""; die "a local branch $branch_left exists from an earlier run; delete it first"
 fi
@@ -172,31 +169,8 @@ mkdir -p .factory/kit
 cp -R "$kit/plugins" .factory/kit/
 exclude=$(git rev-parse --git-path info/exclude); mkdir -p "$(dirname "$exclude")"
 grep -qxF '.factory/' "$exclude" 2> /dev/null || echo '.factory/' >> "$exclude"
-# Answers to the agent's questions from an earlier run: part of the ticket now, and kept on it.
-if [ -n "${FACTORY_ANSWERS:-}" ]; then
-  printf '\n## Answers\n\n%s\n' "$FACTORY_ANSWERS" >> "$work/issue.md"
-  printf "Answers to the factory's questions:\n\n%s\n" "$FACTORY_ANSWERS" > "$work/answers.md"
-  case "$report_src" in
-    github) gh issue comment "$id" -R "$GITHUB_REPOSITORY" --body-file "$work/answers.md" > /dev/null ;;
-    jira|ado) node "$kit/scripts/lib/tracker.js" comment "$src" "$id" "$work/answers.md" ;;
-  esac
-  echo "factory: added your answers to the ticket"
-fi
 cp "$work/issue.md" .factory/issue.md
-if [ "$stage" = build ]; then
-  # The approved plan. Only a plan you or the workflow posted counts: anyone can comment on a ticket.
-  case "$src" in
-    github)
-      me=$(gh api user -q .login)
-      cid=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$id/comments" \
-        --jq ".[] | select((.user.login == \"github-actions[bot]\" or .user.login == \"$me\") and (.body | startswith(\"<!-- factory:plan -->\"))) | .id" | tail -n 1)
-      if [ -n "$cid" ]; then gh api "repos/$GITHUB_REPOSITORY/issues/comments/$cid" --jq .body > .factory/plan.md; fi ;;
-    jira|ado) node "$kit/scripts/lib/tracker.js" plan "$src" "$id" .factory/plan.md || true ;;
-    ticket) cp "$file" .factory/plan.md ;;
-  esac
-  [ -s .factory/plan.md ] || echo "There is no approved factory plan for this ticket to build. Run the factory on it without factory:plan-approved to get one." > .factory/stop.md
-fi
-[ "$kind" = decompose ] || install
+install
 
 # Claude may run git reads, the JS tools, Python test runners and the program of your test command.
 test_prog=${TEST_CMD%% *}
@@ -223,7 +197,40 @@ phase() { # name, model, [extra instructions]
   esac || echo "factory: the $1 phase exited with an error" >&2
   [ "$AGENT" = claude ] || echo "factory: usage $1: not measured for this agent"
 }
+# --- Your approval: approve the plan, or answer its open questions and get a revised plan ---
+ask() { # writes $work/answer: approve | reject | answer, then your answers on the next lines
+  if [ -n "${FACTORY_APPROVE_FILE:-}" ]; then
+    echo "factory: waiting for approval: plan"  # `factory ui` answers through this file
+    until [ -s "$FACTORY_APPROVE_FILE" ]; do sleep 1; done
+    cat "$FACTORY_APPROVE_FILE" > "$work/answer"; rm -f "$FACTORY_APPROVE_FILE"
+  else
+    { [ -r /dev/tty ] && [ -w /dev/tty ]; } || die "no terminal to ask for approval; use factory ui, or set FACTORY_YES=1 to approve without asking"
+    printf '\nApprove this plan? [y] approve and build  [a] answer the open questions  [n] stop: ' > /dev/tty
+    read -r a < /dev/tty
+    case "$a" in
+      y|Y|yes) echo approve > "$work/answer" ;;
+      a|A) printf 'Your answers (one line): ' > /dev/tty; read -r t < /dev/tty; printf 'answer\n%s\n' "$t" > "$work/answer" ;;
+      *) echo reject > "$work/answer" ;;
+    esac
+  fi
+}
 phase plan "$MODEL_PLAN"
+round=0
+while [ ! -s .factory/stop.md ]; do
+  [ -s .factory/plan.md ] || { echo "The agent wrote no plan." > .factory/stop.md; break; }
+  echo "factory: plan ready:"; sed 's/^/  | /' .factory/plan.md
+  if [ "${FACTORY_YES:-}" = 1 ]; then echo "factory: plan approved (FACTORY_YES)"; break; fi
+  ask
+  case "$(head -n 1 "$work/answer" | tr -d '\r')" in
+    approve) echo "factory: plan approved"; break ;;
+    answer)
+      round=$((round + 1))
+      { printf '\n## Answers (round %s)\n\n' "$round"; tail -n +2 "$work/answer"; } >> .factory/issue.md
+      echo "factory: revising the plan with your answers"
+      phase plan "$MODEL_PLAN" "The human answered your open questions: see the Answers sections at the end of .factory/issue.md. Rewrite .factory/plan.md to follow them." ;;
+    *) echo "The plan was not approved, so nothing was built." > .factory/stop.md ;;
+  esac
+done
 phase code "$MODEL_CODE"
 # Independent review; CRITICAL or HIGH findings go back to the builder, a bounded number of times.
 if [[ " $phases " == *" review "* ]] && [ ! -s .factory/stop.md ]; then
@@ -254,62 +261,6 @@ if [ -s .factory/findings.md ] && [ -s .factory/pr-body.md ]; then
   { echo; echo "## Independent review"; echo; cat .factory/findings.md; } >> .factory/pr-body.md
 fi
 
-# --- A requirement: approve the breakdown, then create the tickets ---
-if [ "$kind" = decompose ]; then
-  if [ -s .factory/stop.md ]; then echo "factory: handed back to a person:"; sed 's/^/  | /' .factory/stop.md; exit 0; fi
-  [ -s .factory/tickets.md ] || die "the agent wrote no breakdown (.factory/tickets.md)"
-  cp .factory/tickets.md "$work/tickets.md"
-  mkdir "$work/t"
-  awk -v d="$work/t" '/^## Ticket: /{n++; f=sprintf("%s/%02d.md", d, n)} n{print > f}' "$work/tickets.md"
-  ls "$work"/t/*.md > /dev/null 2>&1 || die "the breakdown has no '## Ticket:' sections"
-  cat "$work/tickets.md"
-  if [ "${FACTORY_YES:-}" != 1 ]; then
-    question="Create these $(ls "$work"/t/*.md | wc -l | tr -d ' ') tickets$( [ "$tracker" = none ] && echo " as files in factory-tickets/" || echo " in $tracker")?"
-    if [ -n "${FACTORY_APPROVE_FILE:-}" ]; then
-      # `factory ui`: the page writes y or n into this file when you click.
-      echo "factory: waiting for approval: $question"
-      until [ -s "$FACTORY_APPROVE_FILE" ]; do sleep 1; done
-      answer=$(cat "$FACTORY_APPROVE_FILE")
-    else
-      { [ -r /dev/tty ] && [ -w /dev/tty ]; } || die "no terminal to ask for approval; set FACTORY_YES=1 to approve without asking"
-      printf '\n%s [y/N] ' "$question" > /dev/tty
-      read -r answer < /dev/tty
-    fi
-    case "$answer" in y|Y|yes) ;; *) echo "factory: not approved; nothing was created."; exit 0 ;; esac
-  fi
-  cd "$root"
-  refs=()
-  if [ "$tracker" = github ]; then
-    gh label create factory:feature -R "$GITHUB_REPOSITORY" --color 1D76DB --force > /dev/null
-    gh label create factory:plan-approved -R "$GITHUB_REPOSITORY" --color 0E8A16 --force > /dev/null
-  fi
-  for t in "$work"/t/*.md; do
-    title=$(head -n 1 "$t" | sed 's/^## Ticket: *//')
-    # Each ticket is created already approved, with its plan as a comment, so `factory run` builds it.
-    case "$tracker" in
-      github)
-        url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file "$t" --label factory:feature --label factory:plan-approved)
-        n=${url##*/}
-        { echo '<!-- factory:plan -->'; cat "$t"; } > "$work/c.md"
-        gh issue comment "$n" -R "$GITHUB_REPOSITORY" --body-file "$work/c.md" > /dev/null
-        refs+=("$n") ;;
-      jira|ado)
-        n=$(node "$kit/scripts/lib/tracker.js" create "$tracker" "$title" "$t" factory:feature,factory:plan-approved)
-        { echo '(agent-factory plan)'; cat "$t"; } > "$work/c.md"
-        node "$kit/scripts/lib/tracker.js" comment "$tracker" "$n" "$work/c.md"
-        refs+=("$tracker:$n") ;;
-      *)
-        slug=$(printf '%s' "$title" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//' | cut -c1-40)
-        mkdir -p factory-tickets
-        dest="factory-tickets/$(basename "$t" .md)-$slug.md"
-        cp "$t" "$dest"; refs+=("$dest") ;;
-    esac
-  done
-  echo "factory: approved. Build the tickets in order; if one depends on another, merge its PR first:"
-  for r in "${refs[@]}"; do echo "  factory run $r"; done
-  exit 0
-fi
-
 bash "$kit/scripts/package.sh" "$work/out" "$base"
 
 # --- Independent test run, on a clean worktree ---
@@ -336,8 +287,7 @@ FACTORY_MODEL="$MODEL_CODE"
 if [ "$MODEL_PLAN" != "$MODEL_CODE" ] || [ "$MODEL_DOCS" != "$MODEL_CODE" ]; then
   FACTORY_MODEL="plan ${MODEL_PLAN:-default}, code ${MODEL_CODE:-default}, docs ${MODEL_DOCS:-default}"
 fi
-stage_env=""; [ "$stage" = plan ] && stage_env=plan
-FACTORY_MODEL="$FACTORY_MODEL" FACTORY_KIND="$kind" FACTORY_STAGE="$stage_env" FACTORY_SOURCE="$report_src" \
+FACTORY_MODEL="$FACTORY_MODEL" FACTORY_KIND="$kind" FACTORY_SOURCE="$report_src" \
   FACTORY_BRANCH="$branch" FACTORY_REF_LINE="$ref_line" FACTORY_TITLE_PREFIX="$prefix" \
   FACTORY_BASE_BRANCH="$default" FACTORY_WORK_ITEM="$work_item" \
   bash "$kit/scripts/finish.sh" "$id"

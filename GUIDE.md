@@ -41,19 +41,22 @@ it). The repo you started it in is your first project; add more under
   cost by agent.
 - **Runs:** every run, kept after the console stops. A run's page shows its
   stages, the review findings, tokens and cost, and the full log, with the
-  next step as a button: open the PR, answer the agent's questions, approve
-  the ticket breakdown or the plan, build the new tickets, or stop the run.
+  next step as a button: approve the plan, answer its open questions, reject
+  it, open the PR, or stop the run.
 
 Keep the terminal open while the console is in use; Ctrl+C stops it.
 
-**What a run does.** Planner, then builder (failing tests first), then an
+**What a run does.** The planner reads the ticket and your code, and writes a
+plan with test cases (edge cases included) and open questions. The run waits
+for you: **Approve and build**, **Send answers** (the plan is rewritten with
+your answers and shown again), or **Reject** (nothing is built). The plan
+stays on your computer; it is not posted on the ticket. Then the builder
+(the planned tests first, then code), then an
 independent review in a fresh agent session by three reviewers: code,
 security, and UX for user-facing changes. CRITICAL or HIGH findings go back to
 the builder, at most twice (it stops early if the same findings come back),
 and the review is attached to the PR. Then your tests are rerun on a clean
-checkout before any PR opens. An unclear ticket comes back with numbered
-questions; answer them in the console and the run starts again with your
-answers added to the ticket. Claude Code runs report tokens and cost per
+checkout before any PR opens. Claude Code runs report tokens and cost per
 agent; other agents do not report usage, so it is shown as not measured.
 
 **Or from the terminal.** Once per repo, inside it:
@@ -73,13 +76,13 @@ Then:
 factory run 12                          # GitHub issue 12 (or ticket 12 in Azure Boards)
 factory run PROJ-123                    # a Jira ticket
 factory run ado:4567                    # an Azure Boards work item
-factory run docs/login-spec.md          # a requirement document
-factory run "add authentication to the API"   # a requirement in your words
+factory run docs/login-spec.md          # a requirement: .md, .txt or .docx
+factory run "add rate limiting to resend"     # a requirement in your words
 ```
 
-A requirement is first broken into small tickets. You read the breakdown and
-type `y`; the tickets are created in your ticket system (or as files in
-`factory-tickets/`), and `factory run` builds each one as its own PR. See
+Every run shows you the plan first and asks: `[y]` approve and build, `[a]`
+answer the open questions (the plan is revised and shown again), `[n]` stop.
+See
 [section 7](#7-without-the-workflow) for details, and
 [section 1](#1-set-up-your-repo-once-about-10-minutes) to run the factory in
 GitHub Actions instead, started by labelling issues.
@@ -206,9 +209,9 @@ Authentication, payments and cryptography features are allowed; their plan
 must include tests for the failure cases (wrong password, expired token,
 another user's data) and use a known library, never a hand-written mechanism.
 
-Something bigger, like "add user accounts", is a requirement rather than a
-feature: run `factory run "add user accounts"` to have it split into tickets
-first.
+Something bigger, like "add user accounts", is too large for one PR: file
+it as smaller tickets (sign-up, then login, then password reset) and run them
+one at a time.
 
 ### Tips
 
@@ -336,23 +339,22 @@ self-hosted server, set `FACTORY_HOST`.
 | `12` or `gh:12` | GitHub issue | Labels and comments, as in Actions |
 | `PROJ-123` or `jira:PROJ-123` | Jira (Cloud: `JIRA_EMAIL` + `JIRA_API_TOKEN`; Server: `JIRA_API_TOKEN` alone) | `factory:*` labels and comments; the PR title starts with the key, so Jira links it |
 | `ado:4567` (or `4567` when tickets live in Azure Boards) | Azure Boards (`AZURE_DEVOPS_PAT`) | `factory:*` tags and comments; on Azure Repos the PR is linked to the work item |
-| `spec.md`, `notes.txt` | A requirement document | Broken into tickets for your approval |
+| `spec.md`, `notes.txt`, `spec.docx` | A requirement document | In the terminal or console only |
 | `"a sentence"` | A requirement in your words | The same |
 
 The kind of work comes from the ticket: a `factory:refactor` or
 `factory:feature` label (Jira label, Azure Boards tag) wins; otherwise a Jira
 or Azure Boards **Bug** is a bug fix and any other type (story, task) is a
-feature, which waits for plan approval. For a feature, the first run posts
-the plan as a comment; add `factory:plan-approved` and run again to build it.
-Only plans posted by you (or by the Actions workflow) are built.
+feature. A document or a sentence is a feature.
 
-**Requirements** go through the [decompose](plugins/agent-factory/skills/decompose/SKILL.md)
-skill: the agent reads the requirement and your code, and writes a breakdown
-into 2 to 8 small tickets, each with acceptance tests and its dependencies.
-You see it in the terminal and type `y` to approve. Each ticket is then
-created already approved, in your ticket system (`FACTORY_TRACKER`) or as a
-file in `factory-tickets/`, and the command to build each is printed. Build
-them in order, merging each PR before the next if it depends on it.
+**Every kind waits for your approval of the plan** before any code: in the
+terminal you type `y`, `a` (then your answers) or `n`; in `factory ui` you
+use the buttons on the run's page. Your answers are added to the ticket text
+the agent reads, under `## Answers`, and the plan is rewritten. The plan is
+never posted on the ticket. `FACTORY_YES=1` approves without asking, for
+scripts. (The GitHub Actions workflow runs unattended, so there a feature's
+plan is posted on the issue and approved with the `factory:plan-approved`
+label instead.)
 
 **Settings** come from the environment, then `.agent-factory.env` (written by
 `factory init`; it may only set `FACTORY_*` settings, and is read as plain

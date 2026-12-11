@@ -166,7 +166,11 @@ async function post(req, res, route) {
     if (!r) return json(res, 404, { message: 'No such run.' });
     if (route === 'stop') return stopRun(r.id) ? json(res, 200, { message: 'Stopping.' }) : json(res, 409, { message: 'That run is not going.' });
     if (!waiting(r)) return json(res, 409, { message: 'Nothing is waiting for approval.' });
-    fs.writeFileSync(live.get(r.id).approveFile, b.yes === true ? 'y' : 'n');
+    const action = ['approve', 'reject', 'answer'].includes(b.action) ? b.action : null;
+    const text = typeof b.text === 'string' ? b.text.trim() : '';
+    if (!action) return json(res, 400, { message: 'Say approve, answer or reject.' });
+    if (action === 'answer' && (!text || text.length > 4000 || text.includes('\0'))) return json(res, 400, { message: 'Write your answers (up to 4000 characters).' });
+    fs.writeFileSync(live.get(r.id).approveFile, action === 'answer' ? `answer\n${text}\n` : `${action}\n`);
     return json(res, 200, { message: 'Sent.' });
   }
 
@@ -185,11 +189,7 @@ async function post(req, res, route) {
   } else {
     const work = typeof b.work === 'string' ? b.work.replace(/\s+/g, ' ').trim() : '';
     if (!work || work.length > 2000 || work.startsWith('-')) return json(res, 400, { message: 'Say what to work on.' });
-    const answers = typeof b.answers === 'string' ? b.answers.trim() : '';
-    if (answers.length > 4000 || answers.includes('\0')) return json(res, 400, { message: 'The answers are too long.' });
-    r = route === 'approve-plan'
-      ? startRun(project, 'approve', `Approve the plan for ${work}`, 'run-local.sh', [work], { FACTORY_APPROVE_PLAN: '1' })
-      : startRun(project, 'run', work, 'run-local.sh', [work], answers ? { FACTORY_ANSWERS: answers } : {});
+    r = startRun(project, 'run', work, 'run-local.sh', [work], {});
   }
   if (!r) return json(res, 409, { message: 'This project is still busy with a run. Wait for it, or stop it.' });
   return json(res, 200, { message: 'Started.', run: r.id });
@@ -211,7 +211,7 @@ function tickets(res, project) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://local');
-  const m = /^\/api\/(setup|run|approve-plan|answer|stop|projects)$/.exec(url.pathname);
+  const m = /^\/api\/(setup|run|answer|stop|projects)$/.exec(url.pathname);
   if (req.method === 'POST' && m) return post(req, res, m[1]);
   if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Not allowed');
   if (url.pathname === '/api/state') {

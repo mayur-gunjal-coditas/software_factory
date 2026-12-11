@@ -169,8 +169,11 @@ function analyze(r) {
   const pr = (log.match(/agent-factory: pull request (\S+)/) || [])[1];
   const handed = /factory: handed back to a person:/.test(log);
   const stopText = handed ? log.split('factory: handed back to a person:')[1].split('\n').filter((l) => l.startsWith('  | ')).map((l) => l.slice(4)).join('\n') : '';
-  const qi = stopText.indexOf('## Questions');
-  const questions = qi >= 0 ? stopText.slice(qi + 12).trim() : '';
+  const pi = log.lastIndexOf('factory: plan ready:');
+  const plan = pi < 0 ? '' : log.slice(pi).split('\n').slice(1).filter((l, i, all) => all.slice(0, i + 1).every((x) => x.startsWith('  |'))).map((l) => l.replace(/^ {2}\| ?/, '')).join('\n').trim();
+  const oq = (plan.match(/^#+ *Open questions *\n([\s\S]*?)(?=^#+ |$(?![\s\S]))/mi) || [])[1];
+  const questions = oq && !/^\s*none\.?\s*$/i.test(oq) ? oq.trim() : '';
+  const revisions = (log.match(/factory: revising the plan with your answers/g) || []).length;
   const reviews = [...log.matchAll(/^factory: review: (\d+) blocking\n((?: {2}\| .*\n?)*)/gm)];
   const lastReview = reviews.length ? reviews[reviews.length - 1] : null;
   const findings = lastReview ? lastReview[2].split('\n').map((l) => l.slice(4)).map((l) => l.match(/^- \[(\w+)\] \[(\w+)\] (.*)$/)).filter(Boolean).map((m) => ({ sev: m[1], lens: m[2], text: m[3] })) : [];
@@ -179,28 +182,21 @@ function analyze(r) {
   const cost = total.length ? total[total.length - 1].cost : usage.reduce((s, u) => s + (u.phase === 'total' ? 0 : u.cost), 0);
   const rounds = (log.match(/factory: fixing review findings/g) || []).length;
   const tests = (log.match(/^factory: tests: (\w+)/m) || [])[1];
-  const builds = [...log.matchAll(/^ {2}factory run (.+)$/gm)].map((m) => m[1].trim());
-  const planPosted = head && kind === 'feature' && phases.length === 1 && r.exit === 0 && !handed;
-  const tickets = (log.match(/factory: waiting for approval: (.*)/) || [])[1];
 
   let outcome = 'running', label = 'Running';
-  if (r.waiting) { outcome = 'waiting'; label = 'Approve tickets'; }
+  if (r.waiting) { outcome = 'waiting'; label = 'Approve plan'; }
   else if (r.running) { outcome = 'running'; label = 'Running'; }
   else if (r.type === 'setup') { outcome = r.exit === 0 ? 'done' : 'failed'; label = r.exit === 0 ? 'Saved' : 'Failed'; }
-  else if (r.type === 'approve') { outcome = r.exit === 0 ? 'done' : 'failed'; label = r.exit === 0 ? 'Plan approved' : 'Failed'; }
   else if (pr) { outcome = 'done'; label = 'PR open'; }
-  else if (questions) { outcome = 'waiting'; label = 'Has questions'; }
+  else if (/The plan was not approved/.test(log)) { outcome = 'neutral'; label = 'Rejected'; }
   else if (handed) { outcome = 'failed'; label = 'Handed back'; }
-  else if (planPosted) { outcome = 'waiting'; label = 'Approve plan'; }
-  else if (builds.length) { outcome = 'done'; label = 'Tickets created'; }
-  else if (/not approved; nothing was created/.test(log)) { outcome = 'neutral'; label = 'Not approved'; }
   else if (r.exit === 0) { outcome = 'done'; label = 'Finished'; }
   else { outcome = 'failed'; label = r.exit === null ? 'Interrupted' : 'Error'; }
 
   // stage cards
   const has = (re) => re.test(log);
   const defs = [
-    { key: 'plan', name: kind === 'decompose' ? 'Breakdown' : 'Planner', ic: 'P', started: has(/factory: plan phase/), on: phases.includes('plan') },
+    { key: 'plan', name: 'Planner', ic: 'P', started: has(/factory: plan phase/), on: phases.includes('plan') },
     { key: 'code', name: 'Builder', ic: '</>', started: has(/factory: code phase/), on: phases.includes('code') },
     { key: 'review', name: 'Reviewers', ic: 'R', started: has(/factory: review phase/), on: phases.includes('review') },
     { key: 'tests', name: 'Tests', ic: 'T', started: has(/factory: rerunning/) || tests === 'pass' || tests === 'fail', on: phases.includes('code') },
@@ -211,10 +207,11 @@ function analyze(r) {
     let state = !d.on ? 'skipped' : !d.started ? 'queued' : i < last ? 'done' : r.running ? 'active' : outcome === 'done' ? 'done' : outcome === 'waiting' ? 'waiting' : 'failed';
     if (d.key === 'tests' && tests) state = tests === 'pass' ? 'done' : tests === 'fail' ? 'failed' : state;
     if (d.key === 'pr' && pr) state = 'done';
-    if (d.key === 'plan' && (r.waiting || planPosted)) state = 'waiting';
+    if (d.key === 'plan' && r.waiting) state = 'waiting';
+    if (d.key === 'plan' && !r.waiting && has(/factory: plan approved/)) state = 'done';
     const status = { skipped: 'Not needed', queued: 'Queued', active: 'Working', done: 'Done', waiting: 'Needs you', failed: 'Stopped' }[state];
     const box = {
-      plan: kind === 'decompose' ? (tickets || (builds.length ? builds.length + ' tickets created' : 'splits the request\ninto tickets')) : planPosted ? 'plan posted on\nthe ticket\nwaiting for you' : 'reads the ticket\nwrites the plan',
+      plan: r.waiting ? 'plan ready\nwaiting for you' : revisions ? `plan + tests\nrevised ${revisions} time(s)` : 'reads the ticket\nwrites plan + tests',
       code: rounds ? `writes tests + code\nfix rounds: ${rounds}` : 'writes failing tests\nthen the code',
       review: lastReview ? `code · security · UX\n${lastReview[1]} blocking\n${findings.length} finding(s)` : 'code · security · UX\nfresh agent session',
       tests: tests ? `clean checkout\n${tests}` : 'reruns your tests\non a clean checkout',
@@ -222,7 +219,7 @@ function analyze(r) {
     }[d.key];
     return { ...d, state, status, box };
   });
-  return { kind, phases, pr, handed, stopText, questions, findings, usage, cost, rounds, tests, builds, planPosted, tickets, outcome, label, stages, head };
+  return { kind, phases, pr, handed, stopText, plan, questions, findings, usage, cost, rounds, tests, outcome, label, stages, head };
 }
 
 // ---------- state ----------
@@ -238,7 +235,7 @@ async function refresh() {
   const waitingN = S.runs.map((r) => analyze(r)).filter((a) => a.outcome === 'waiting').length;
   $('waitBadge').textContent = waitingN; $('waitBadge').hidden = !waitingN;
 }
-$('project').onchange = (e) => { P = Number(e.target.value); localStorage.setItem('af-project', P); route(); };
+$('project').onchange = (e) => { draft = {}; P = Number(e.target.value); localStorage.setItem('af-project', P); route(); };
 
 // ---------- views ----------
 function stageCards(a) {
@@ -249,46 +246,26 @@ function stageCards(a) {
 }
 
 function actions(r, a) {
-  const p = S.projects.find((x) => x.path === r.project);
-  const pi = S.projects.indexOf(p);
   const box = (cls, ...k) => h('div', { class: 'action ' + cls }, ...k);
   if (r.waiting) {
-    return box('', h('p', {}, h('b', {}, a.tickets || 'Create these tickets?')), h('p', { class: 'sub' }, 'The proposed tickets are in the log below.'),
+    const send = (body) => api('/api/answer', { run: r.id, ...body }).then(poll).catch((e) => toast(e.message));
+    const ta = h('textarea', { id: 'answers', 'aria-label': 'Your answers to the open questions' });
+    return box('', h('p', {}, h('b', {}, 'Read the plan. Nothing is built until you approve it.')),
+      h('pre', { class: 'out' }, a.plan || 'The plan is in the log below.'),
+      a.questions ? h('div', {}, h('p', {}, h('b', {}, 'Open questions')), h('pre', { class: 'out' }, a.questions)) : null,
+      h('label', { for: 'answers', class: 'hint' }, 'Answers or changes (the plan is rewritten with them, then shown to you again):'), ta,
       h('div', { class: 'row' },
-        h('button', { class: 'amber', onclick: () => api('/api/answer', { run: r.id, yes: true }).then(poll).catch((e) => toast(e.message)) }, 'Yes, create them'),
-        h('button', { class: 'ghost', onclick: () => api('/api/answer', { run: r.id, yes: false }).then(poll).catch((e) => toast(e.message)) }, 'No')));
+        h('button', { class: 'amber', onclick: () => send({ action: 'approve' }) }, 'Approve and build'),
+        h('button', { onclick: () => ta.value.trim() ? send({ action: 'answer', text: ta.value }) : toast('Write your answers first.') }, 'Send answers'),
+        h('button', { class: 'ghost', onclick: () => send({ action: 'reject' }) }, 'Reject')));
   }
   if (r.running) return box('', h('p', {}, 'The factory is working. This can take several minutes.'), h('button', { class: 'warn', onclick: () => api('/api/stop', { run: r.id }).catch((e) => toast(e.message)) }, 'Stop this run'));
   if (a.pr) return box('ok', h('p', {}, h('b', {}, 'Pull request ready for your review. ')), h('a', { href: a.pr, target: '_blank', rel: 'noopener' }, a.pr));
-  if (a.questions) {
-    const ta = h('textarea', { id: 'answers', 'aria-label': 'Your answers' });
-    return box('', h('p', {}, h('b', {}, 'The agent needs answers before it can go on:')), h('pre', { class: 'out' }, a.questions),
-      h('label', { for: 'answers', class: 'hint' }, 'Your answers (they are added to the ticket):'), ta,
-      h('div', { class: 'row' }, h('button', { onclick: () => {
-        if (!ta.value.trim()) return toast('Write your answers first.');
-        start('/api/run', { project: pi, work: r.work, answers: ta.value });
-      } }, 'Answer and run again')));
-  }
-  if (a.planPosted) {
-    const m = a.head; const ref = m[1] === 'github' ? m[2] : m[1] + ':' + m[2];
-    return box('', h('p', {}, h('b', {}, 'The plan is posted on the ticket. '), 'Read it there; if it is right, approve it and the factory builds it.'),
-      p && p.host === 'github' && m[1] === 'github' ? h('p', {}, h('a', { href: `https://github.com/${p.repo}/issues/${m[2]}`, target: '_blank', rel: 'noopener' }, 'Open the ticket')) : null,
-      h('div', { class: 'row' }, h('button', { class: 'amber', onclick: async () => {
-        try {
-          const j = await api('/api/approve-plan', { project: pi, work: ref });
-          chain[j.run] = ref; location.hash = '#/run/' + j.run;
-        } catch (e) { toast(e.message); }
-      } }, 'Approve plan and build')));
-  }
-  if (a.builds.length) {
-    return box('ok', h('p', {}, h('b', {}, 'Tickets created. '), 'Build them in order; merge each PR before building a ticket that depends on it.'),
-      h('div', { class: 'row' }, a.builds.map((b) => h('button', { class: 'ghost', onclick: () => start('/api/run', { project: pi, work: b }) }, 'Build ' + b))));
-  }
+  if (a.label === 'Rejected') return box('', h('p', {}, 'You rejected the plan, so nothing was built.'));
   if (a.handed) return box('bad', h('p', {}, h('b', {}, 'Handed back to you, no pull request:')), h('pre', { class: 'out' }, a.stopText));
   if (a.outcome === 'failed') return box('bad', h('p', {}, 'The run stopped with an error. The last lines of the log say why.'));
   return null;
 }
-const chain = {}; // approve-plan run id -> ticket to build once approved
 
 function findingsCard(a) {
   if (!a.findings.length && !a.stages.find((s) => s.key === 'review' && s.state !== 'queued' && s.state !== 'skipped')) return null;
@@ -399,7 +376,7 @@ function newRequest() {
   return [topbar('New request'),
     h('div', { class: 'card' },
       h('h2', {}, 'What should the factory do?'),
-      h('label', { for: 'work', class: 'hint' }, 'A ticket (12, PROJ-123, ado:4521), a requirement file (docs/spec.md), or just describe it. A description is split into tickets for you to approve first.'),
+      h('label', { for: 'work', class: 'hint' }, 'A ticket (12, PROJ-123, ado:4521), a file (docs/spec.md or a Word .docx), or just describe it. You approve the plan before anything is built.'),
       h('div', { style: 'height:8px' }), ta,
       h('div', { class: 'row' }, h('button', { onclick: () => {
         const w = ta.value.trim();
@@ -408,7 +385,7 @@ function newRequest() {
       } }, 'Run the factory'), !p.configured ? h('span', { class: 'hint' }, 'Set up this project in Settings first.') : null)),
     h('div', { class: 'card' }, h('h2', {}, 'Or pick an open issue'), chips),
     h('div', { class: 'card' }, h('h2', {}, 'How a run goes'),
-      h('p', { class: 'sub' }, 'Planner → Builder (failing tests first, then code) → three reviewers (code, security, UX) in a fresh session; blocking findings go back to the builder, at most twice → your tests rerun on a clean checkout → a pull request. Features stop after the plan for your approval; unclear tickets come back with questions.'))];
+      h('p', { class: 'sub' }, 'Planner (plan, test cases with edge cases, open questions) → you approve, or answer the questions and get a revised plan → Builder (the planned tests first, then code) → three reviewers (code, security, UX) in a fresh session; blocking findings go back to the builder, at most twice → your tests rerun on a clean checkout → a pull request.'))];
 }
 
 function runsView() { return [topbar('Runs'), h('div', { class: 'card' }, runsTable(S.runs, true))]; }
@@ -419,10 +396,6 @@ function runView(id) {
     try {
       const r = await api('/api/runs/' + id);
       if (r.running) detail = id; else detail = null;
-      if (!r.running && chain[id] !== undefined) { // approve-plan finished: build it
-        const ref = chain[id]; delete chain[id];
-        if (r.exit === 0) { const pi = S.projects.findIndex((x) => x.path === r.project); start('/api/run', { project: pi, work: ref }); return; }
-      }
       const a = analyze(r);
       const log = h('pre', { class: 'log' }, r.log);
       box.replaceChildren(
@@ -438,15 +411,18 @@ function runView(id) {
   return [topbar('Run'), box];
 }
 
+let draft = {}; // values typed but not saved yet; the page redraws from saved settings otherwise
 function settingsForm(fields, note, submitLabel) {
   const p = proj();
   const inputs = {};
+  const val = (k) => draft[k] ?? p.settings[k];
   const field = (f) => {
     const id = 'f_' + f.k;
     let el;
-    if (f.options) el = h('select', { id }, f.options.map(([v, t]) => h('option', { value: v, selected: (p.settings[f.k] || f.def) === v }, t)));
-    else el = h('input', { id, type: f.secret ? 'password' : 'text', autocomplete: 'off', value: f.secret ? '' : p.settings[f.k] || '', placeholder: f.secret ? (p.secretsSet[f.k] ? 'saved (leave empty to keep)' : '') : f.ph || '' });
+    if (f.options) el = h('select', { id }, f.options.map(([v, t]) => h('option', { value: v, selected: (val(f.k) || f.def) === v }, t)));
+    else el = h('input', { id, type: f.secret ? 'password' : 'text', autocomplete: 'off', value: draft[f.k] ?? (f.secret ? '' : p.settings[f.k] || ''), placeholder: f.secret ? (p.secretsSet[f.k] ? 'saved (leave empty to keep)' : '') : f.ph || '' });
     inputs[f.k] = el;
+    el.oninput = () => { draft[f.k] = el.value; };
     return h('div', { class: f.full ? 'full' : '' }, h('label', { for: id }, f.label, f.hint ? h('span', { class: 'hint' }, ' ' + f.hint) : null), el);
   };
   const form = h('form', { class: 'form' }, fields.map(field), h('p', { class: 'hint full' }, note),
@@ -455,6 +431,7 @@ function settingsForm(fields, note, submitLabel) {
     e.preventDefault();
     const body = { project: P };
     for (const [k, el] of Object.entries(inputs)) body[k] = el.value;
+    draft = {};
     start('/api/setup', body);
   };
   return { form, inputs };
@@ -463,8 +440,8 @@ function settingsForm(fields, note, submitLabel) {
 function settingsView() {
   const p = proj();
   if (!p) return [topbar('Settings'), h('div', { class: 'empty' }, 'Add a project first under Projects.')];
-  const agent = p.settings.FACTORY_AGENT || 'claude';
-  const tracker = p.settings.FACTORY_TRACKER || (p.host === 'github' ? 'github' : p.host === 'azure' ? 'ado' : 'none');
+  const agent = draft.FACTORY_AGENT || p.settings.FACTORY_AGENT || 'claude';
+  const tracker = draft.FACTORY_TRACKER || p.settings.FACTORY_TRACKER || (p.host === 'github' ? 'github' : p.host === 'azure' ? 'ado' : 'none');
   const fields = [
     { k: 'FACTORY_AGENT', label: 'Coding agent', def: agent, options: [['claude', 'Claude Code'], ['opencode', 'OpenCode (any model)'], ['codex', 'OpenAI Codex'], ['antigravity', 'Google Antigravity']] },
     { k: 'FACTORY_MODEL', label: 'Default model', hint: 'empty: the agent’s default' },
@@ -478,9 +455,7 @@ function settingsView() {
   if (tracker === 'ado' || p.host === 'azure') fields.push({ k: 'AZURE_DEVOPS_PAT', label: 'Azure DevOps token', hint: 'Work Items and Code: read & write', secret: true });
   if (p.host === 'bitbucket') fields.push({ k: 'BITBUCKET_USER', label: 'Bitbucket login email', secret: true }, { k: 'BITBUCKET_TOKEN', label: 'Bitbucket API token', secret: true });
   const { form, inputs } = settingsForm(fields, 'Settings go to .agent-factory.env in the repo (no secrets; commit it). Keys and tokens stay on this computer in ~/.agent-factory/credentials.', 'Save settings');
-  inputs.FACTORY_AGENT.onchange = inputs.FACTORY_TRACKER.onchange = () => {
-    p.settings.FACTORY_AGENT = inputs.FACTORY_AGENT.value; p.settings.FACTORY_TRACKER = inputs.FACTORY_TRACKER.value; route();
-  };
+  inputs.FACTORY_AGENT.onchange = inputs.FACTORY_TRACKER.onchange = () => route(); // show the fields for the new choice
   return [topbar('Settings'), h('div', { class: 'card' }, h('h2', {}, p.name), h('p', { class: 'sub mono' }, p.path), form)];
 }
 
@@ -489,14 +464,14 @@ function agentsView() {
   if (!p) return [topbar('Agents & models'), h('div', { class: 'empty' }, 'Add a project first under Projects.')];
   const def = p.settings.FACTORY_MODEL || 'agent default';
   const fields = [
-    { k: 'FACTORY_MODEL_BIG', label: 'Planner', hint: 'reads the ticket, writes the plan or the ticket breakdown', ph: def },
+    { k: 'FACTORY_MODEL_BIG', label: 'Planner', hint: 'reads the ticket, writes the plan, test cases and open questions', ph: def },
     { k: 'FACTORY_MODEL_CODE', label: 'Builder', hint: 'failing tests, code, fix rounds', ph: def },
     { k: 'FACTORY_MODEL_REVIEW', label: 'Reviewers', hint: 'code, security and UX review in a fresh session', ph: p.settings.FACTORY_MODEL_BIG || def },
     { k: 'FACTORY_MODEL_SMALL', label: 'Docs writer', hint: 'PR title and description', ph: def },
     { k: 'FACTORY_MAX_FIX_ROUNDS', label: 'Review fix rounds', hint: 'times blocking findings go back to the builder', ph: '2' },
   ];
   const { form } = settingsForm(fields, 'Empty means the default model. For Claude Code use opus, sonnet or haiku; for OpenCode a provider/model id.', 'Save models');
-  const pipeline = [['Planner', 'Reads the ticket; plans the change, or asks numbered questions when it is unclear.'], ['Builder', 'Writes failing tests first, then the code, and runs your tests.'],
+  const pipeline = [['Planner', 'Reads the ticket; writes the plan with test cases and edge cases, and asks open questions. You approve before any code.'], ['Builder', 'Writes failing tests first, then the code, and runs your tests.'],
     ['Code reviewer', 'Correctness, test evidence, regressions (merge-reviewer).'], ['Security reviewer', 'Injection, access control, auth and OTP handling, secrets, crypto.'],
     ['UX reviewer', 'Accessibility, states, consistency with your components; only for user-facing changes.'], ['Docs writer', 'The pull request title and description, with the review attached.']];
   return [topbar('Agents & models'),

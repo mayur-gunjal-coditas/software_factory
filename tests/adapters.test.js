@@ -203,6 +203,21 @@ async function run() {
   });
 
   server.close();
+  console.log('docx.js and usage.js');
+  await test('docx: paragraphs become lines, XML entities decoded; a non-zip file is refused', () => {
+    const { docxText } = require('../scripts/lib/docx.js');
+    const { makeDocx } = require('./make-docx.js');
+    assert.strictEqual(docxText(makeDocx(['Rate limit OTP resend', 'Max 3 per 10 min & then 429 <Too Many>'])),
+      'Rate limit OTP resend\nMax 3 per 10 min & then 429 <Too Many>');
+    assert.throws(() => docxText(Buffer.from('plain text, not a zip at all........')), /not a \.docx/);
+  });
+  await test('usage: Claude JSON gives tokens (cache included) and cost; other output is not measured', () => {
+    const u = require('../scripts/lib/usage.js');
+    const r = u.parse(JSON.stringify({ result: 'ok', usage: { input_tokens: 10, cache_creation_input_tokens: 5, output_tokens: 3 }, total_cost_usd: 0.5 }));
+    assert.deepStrictEqual(r, { result: 'ok', usage: { in: 15, out: 3, cost: 0.5 } });
+    assert.strictEqual(u.parse('not json'), null);
+  });
+
   fs.rmSync(tmp, { recursive: true, force: true });
   if (fails) { console.log(`${fails} failed`); process.exit(1); }
   console.log('all passed');

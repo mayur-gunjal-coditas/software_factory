@@ -20,10 +20,7 @@ case "$*" in
   "issue view "*"--comments"*) echo "issue text" ;;
   "repo view "*defaultBranchRef*) echo main ;;
   "api user"*) echo me ;;
-  "api --paginate"*) [ -n "${STUB_PLAN_ID:-}" ] && echo "$STUB_PLAN_ID" ;;
-  "api repos/"*"/comments/"*) printf '<!-- factory:plan -->\nApproved plan text\n' ;;
   "pr create"*) while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$(dirname "$GH_LOG")/pr-body.txt"; shift; done ;;
-  "issue create"*) echo "https://github.com/me/repo/issues/$((70 + $(grep -c '^issue create' "$GH_LOG")))" ;;
 esac
 exit 0
 EOF
@@ -33,10 +30,7 @@ cat > "$stub/opencode" <<'EOF'
 prompt="${@: -1}"
 phase=$(printf '%s' "$prompt" | sed -n 's/.*Run only the \([a-z]*\) phase.*/\1/p')
 echo "$phase token=${GH_TOKEN:-none} skill=$(printf '%s' "$prompt" | sed -n 's|.*skills/\([a-z-]*\)/SKILL.md.*|\1|p') plan=$(grep -v '^$' .factory/plan.md 2>/dev/null | tail -n 1) answers=$(grep -q '^## Answers' .factory/issue.md && echo yes)" >> "$AGENT_LOG"
-case "$prompt" in *skills/decompose/*)
-  printf '# Breakdown: login\n\n## Ticket: Add login\nDepends on: none\n### Acceptance tests\n1. login ok\n\n## Ticket: Add logout\nDepends on: Add login\n' > .factory/tickets.md
-  exit 0 ;;
-esac
+grep -q "rate limit" .factory/issue.md && echo "saw-requirement" >> "$AGENT_LOG"
 case "$phase" in
   review)
     k=$(grep -c '^review' "$AGENT_LOG"); n=$(echo ${STUB_REVIEWS:-} | cut -d' ' -f"$k")
@@ -55,7 +49,8 @@ echo "Plan: change app.txt" > .factory/plan.md
 echo '{"type":"result","result":"Plan written","usage":{"input_tokens":1000,"cache_read_input_tokens":500,"output_tokens":20},"total_cost_usd":0.01}'
 EOF2
 chmod +x "$stub/gh" "$stub/opencode" "$stub/claude"
-export PATH="$stub:$PATH" GITHUB_REPOSITORY=me/repo FACTORY_MODEL=openrouter/x/y GH_TOKEN=dummy-token
+# No terminal here: plans are approved automatically unless a test answers through FACTORY_APPROVE_FILE.
+export PATH="$stub:$PATH" GITHUB_REPOSITORY=me/repo FACTORY_MODEL=openrouter/x/y GH_TOKEN=dummy-token FACTORY_YES=1
 unset GITHUB_RUN_ID
 
 # A repo with a bare origin, as the developer's checkout; leaves the shell inside it.
@@ -66,7 +61,7 @@ new_repo() {
   git config user.name t; git config user.email t@t; git config core.autocrlf false
   echo one > app.txt; git add app.txt; git commit -q -m init
   git remote add origin "$t/origin.git"; git push -q origin main
-  export GH_LOG="$t/gh.log" AGENT_LOG="$t/agent.log" STUB_LABELS="" STUB_PLAN_ID=""
+  export GH_LOG="$t/gh.log" AGENT_LOG="$t/agent.log" STUB_LABELS=""
   : > "$GH_LOG"; : > "$AGENT_LOG"
 }
 pushed() { git ls-remote --exit-code origin factory/issue-5 > /dev/null; }
@@ -96,20 +91,34 @@ STUB_LABELS="factory:refactor" FACTORY_TEST_CMD=true bash "$runlocal" 5 > /dev/n
 check "refactor label -> refine-code skill" 'grep -q "skill=refine-code" "$AGENT_LOG" && pushed'
 
 new_repo
-STUB_LABELS="factory:feature" bash "$runlocal" 5 > /dev/null 2>&1
-check "feature -> plan phase only, plan posted, plan-review, nothing pushed" \
-  '[ "$(cut -d" " -f1 "$AGENT_LOG")" = plan ] && grep -q "skill=add-feature" "$AGENT_LOG" &&
-   grep -q "add-label factory:plan-review" "$GH_LOG" && ! pushed'
+STUB_LABELS="factory:feature" FACTORY_TEST_CMD=true bash "$runlocal" 5 > /dev/null 2>&1
+check "feature -> add-feature, all phases in one run, plan never posted on the ticket, PR opened" \
+  '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "plan code review docs " ] && grep -q "skill=add-feature" "$AGENT_LOG" &&
+   ! grep -q "^issue comment" "$GH_LOG" && ! grep -q "add-label factory:plan-review" "$GH_LOG" && pushed'
 
 new_repo
-STUB_LABELS="factory:feature factory:plan-approved" STUB_PLAN_ID=42 FACTORY_TEST_CMD=true bash "$runlocal" 5 > /dev/null 2>&1
-check "approved feature -> code and docs from the approved plan, PR opened" \
-  '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "code review docs " ] && grep -q "plan=Approved plan text" "$AGENT_LOG" && pushed'
+echo approve > "$t/answer"
+FACTORY_YES= FACTORY_APPROVE_FILE="$t/answer" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
+check "approval file says approve -> shows the plan, waits, then builds" \
+  'grep -q "factory: waiting for approval: plan" "$t/out" && grep -q "  | Plan: change app.txt" "$t/out" &&
+   grep -q "factory: plan approved" "$t/out" && pushed && [ ! -e "$t/answer" ]'
 
 new_repo
-STUB_LABELS="factory:feature factory:plan-approved" bash "$runlocal" 5 > /dev/null 2>&1
-check "approved feature without a plan comment -> no agent run, needs-human" \
-  '[ ! -s "$AGENT_LOG" ] && grep -q "add-label factory:needs-human" "$GH_LOG" && ! pushed'
+printf 'answer\nLimit is 3 resends per 10 minutes\n' > "$t/answer"
+( for _ in $(seq 300); do [ -e "$t/answer" ] || { echo approve > "$t/answer"; exit 0; }; sleep 0.1; done ) &
+FACTORY_YES= FACTORY_APPROVE_FILE="$t/answer" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
+wait
+check "answers -> added to the ticket, plan rewritten and shown again, then approved and built" \
+  '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "plan plan code review docs " ] &&
+   [ "$(grep "^plan" "$AGENT_LOG" | sed -n 2p | grep -c "answers=yes")" = 1 ] &&
+   [ "$(grep -c "factory: waiting for approval: plan" "$t/out")" = 2 ] && grep -q "revising the plan" "$t/out" &&
+   ! grep -q "^issue comment" "$GH_LOG" && pushed'
+
+new_repo
+echo reject > "$t/answer"
+FACTORY_YES= FACTORY_APPROVE_FILE="$t/answer" bash "$runlocal" 5 > "$t/out" 2>&1 || true
+check "reject -> no code written, nothing pushed, handed back with the reason" \
+  '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "plan " ] && ! pushed && grep -q "The plan was not approved" "$t/out"'
 
 new_repo
 git branch factory/issue-5
@@ -118,36 +127,19 @@ check "leftover local branch -> refuses before claiming, and keeps your branch" 
   '[ "$status" != 0 ] && ! grep -q "issue edit" "$GH_LOG" && git show-ref --verify --quiet refs/heads/factory/issue-5'
 
 new_repo
-echo n > "$t/answer"
-FACTORY_TRACKER=none FACTORY_APPROVE_FILE="$t/answer" bash "$runlocal" "add login and logout" > "$t/out" 2>&1
-check "factory ui says no -> asks through the file, nothing created" \
-  'grep -q "factory: waiting for approval: Create these 2 tickets" "$t/out" && grep -q "not approved" "$t/out" && [ ! -d factory-tickets ]'
-: > "$GH_LOG"; : > "$AGENT_LOG"
-FACTORY_APPROVE_PLAN=1 bash "$runlocal" 5 > /dev/null 2>&1
-check "factory approve -> labels the plan approved, runs no agent" \
-  'grep -q "issue edit 5.*--add-label factory:plan-approved --remove-label factory:plan-review" "$GH_LOG" && [ ! -s "$AGENT_LOG" ]'
+FACTORY_TRACKER=none FACTORY_TEST_CMD=true bash "$runlocal" "add a rate limit to resend" > /dev/null 2>&1
+check "a sentence -> add-feature with the sentence as the ticket, branch from it, PR, no issue created" \
+  'grep -q "skill=add-feature" "$AGENT_LOG" && grep -q saw-requirement "$AGENT_LOG" &&
+   git ls-remote --exit-code origin factory/add-a-rate-limit-to-resend > /dev/null && ! grep -q "issue create" "$GH_LOG"'
 
 new_repo
-FACTORY_TRACKER=none FACTORY_YES=1 bash "$runlocal" "add login and logout" > /dev/null 2>&1
-check "a sentence, no ticket system -> decompose skill, two ticket files, no code run, nothing pushed" \
-  'grep -q "skill=decompose" "$AGENT_LOG" && [ -f factory-tickets/01-add-login.md ] && [ -f factory-tickets/02-add-logout.md ] &&
-   [ "$(wc -l < "$AGENT_LOG")" -eq 1 ] && ! git ls-remote origin | grep -q factory/'
-
-ticket=factory-tickets/01-add-login.md
-: > "$AGENT_LOG"; : > "$GH_LOG"
-FACTORY_TRACKER=none FACTORY_TEST_CMD=true bash "$runlocal" "$ticket" > /dev/null 2>&1
-check "approved ticket file -> built from it (code, docs), PR opened, no issue touched" \
-  '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "code review docs " ] && grep -q "plan=1. login ok" "$AGENT_LOG" &&
-   git ls-remote --exit-code origin factory/01-add-login > /dev/null && grep -q "pr create" "$GH_LOG" && ! grep -q "issue edit" "$GH_LOG"'
-
-new_repo
-FACTORY_YES=1 bash "$runlocal" docs-spec.md > /dev/null 2>&1 && status=0 || status=$?
+bash "$runlocal" docs-spec.md > /dev/null 2>&1 && status=0 || status=$?
 check "missing requirement file -> clear error, nothing run" '[ "$status" != 0 ] && [ ! -s "$AGENT_LOG" ]'
-echo "Users need login." > spec.md
-FACTORY_YES=1 bash "$runlocal" spec.md > /dev/null 2>&1
-check "requirement document, GitHub tickets -> two issues created approved, each with its plan comment" \
-  '[ "$(grep -c "^issue create" "$GH_LOG")" = 2 ] && grep -q "issue create.*--label factory:plan-approved" "$GH_LOG" &&
-   grep -q "^issue comment 71" "$GH_LOG" && grep -q "^issue comment 72" "$GH_LOG"'
+node "$root/tests/make-docx.js" spec.docx "OTP resend" "Add a rate limit: 3 per 10 minutes." > /dev/null
+FACTORY_TEST_CMD=true bash "$runlocal" spec.docx > /dev/null 2>&1
+check "Word document -> its text is the ticket, built on factory/spec, PR opened" \
+  'grep -q saw-requirement "$AGENT_LOG" && grep -q "skill=add-feature" "$AGENT_LOG" &&
+   git ls-remote --exit-code origin factory/spec > /dev/null && grep -q "pr create" "$GH_LOG"'
 
 new_repo
 STUB_REVIEWS="1 0" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
@@ -162,14 +154,9 @@ check "same HIGH finding after a fix round -> stops early, needs-human, nothing 
    grep -q "add-label factory:needs-human" "$GH_LOG" && grep -q "handed back to a person" "$t/out"'
 
 new_repo
-FACTORY_ANSWERS="Limit is 3 resends per 10 minutes" FACTORY_TEST_CMD=true bash "$runlocal" 5 > /dev/null 2>&1
-check "answers -> posted on the ticket and given to the agent" \
-  'grep -q "^issue comment 5" "$GH_LOG" && grep -q "answers=yes" "$AGENT_LOG"'
-
-new_repo
-STUB_LABELS="factory:feature" FACTORY_AGENT=claude bash "$runlocal" 5 > "$t/out" 2>&1
+FACTORY_AGENT=claude bash "$runlocal" 5 > "$t/out" 2>&1
 check "claude -> usage per phase and a run total, from its JSON output" \
-  'grep -q "factory: usage plan: 1,500 in, 20 out, \$0.0100" "$t/out" && grep -q "factory: usage total: 1,500 in" "$t/out" &&
+  'grep -q "factory: usage plan: 1,500 in, 20 out, \$0.0100" "$t/out" && grep -q "factory: usage total: 6,000 in" "$t/out" &&
    grep -q "Plan written" "$t/out"'
 
 new_repo

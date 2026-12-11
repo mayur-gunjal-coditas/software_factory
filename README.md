@@ -21,9 +21,13 @@ factory init                                  # answer a few questions, once
 factory run PROJ-123                          # a Jira ticket
 factory run ado:4521                          # an Azure Boards work item
 factory run 42                                # a GitHub issue
-factory run docs/spec.md                      # a requirement doc: split into tickets you approve
-factory run "add authentication to my project" # a sentence: same as a doc
+factory run docs/spec.md                      # a requirement doc (.md, .txt or Word .docx)
+factory run "add rate limiting to resend"     # a sentence: same as a doc
 ```
+
+Every run writes a plan first (with test cases, edge cases and open
+questions) and waits: approve it, answer the questions to get a revised plan,
+or reject it. Only then does it build, review, test and open the PR.
 
 See [GUIDE.md](GUIDE.md#quick-start-the-factory-command). The `factory` CLI
 runs on your machine; the scheduled Actions workflow below is GitHub only for
@@ -415,10 +419,11 @@ an approved plan.
 | [local/studio.js](local/studio.js), [local/studio.html](local/studio.html) | `factory ui`: the factory console (projects, runs with live stages, approvals, answers, review findings, cost); tested by [tests/studio.test.js](tests/studio.test.js) |
 | [plugins/agent-factory/skills/review/](plugins/agent-factory/skills/review/SKILL.md), [agents/security-reviewer.md](plugins/agent-factory/agents/security-reviewer.md), [agents/ux-reviewer.md](plugins/agent-factory/agents/ux-reviewer.md) | The independent review phase: code, security and UX reviewers; blocking findings go back to the builder |
 | [scripts/lib/usage.js](scripts/lib/usage.js) | Tokens and cost per agent, from Claude Code's JSON output |
+| [scripts/lib/docx.js](scripts/lib/docx.js) | Reads the text of a Word (.docx) requirement, with no dependencies |
 | [scripts/init.sh](scripts/init.sh) | `factory init`: asks the questions, writes `.agent-factory.env` and `~/.agent-factory/credentials` |
 | [scripts/lib/tracker.js](scripts/lib/tracker.js) | Jira and Azure Boards: read a ticket, its approved plan, set status labels, comment, create tickets |
 | [scripts/lib/host.js](scripts/lib/host.js) | Reads the `origin` remote and opens the PR on Azure Repos or Bitbucket |
-| [plugins/agent-factory/skills/](plugins/agent-factory/skills/) | The procedures the agent follows: `fix-defect`, `refine-code`, `add-feature`, `decompose` |
+| [plugins/agent-factory/skills/](plugins/agent-factory/skills/) | The procedures the agent follows: `fix-defect`, `refine-code`, `add-feature`, `review` |
 | [plugins/agent-factory/agents/merge-reviewer.md](plugins/agent-factory/agents/merge-reviewer.md) | The reviewer that scores merge confidence |
 | [scripts/claim.sh](scripts/claim.sh), [scripts/finish.sh](scripts/finish.sh) | The workflow's GitHub steps, shared by every template |
 | [scripts/run-local.sh](scripts/run-local.sh) | The whole pipeline from your terminal, in throwaway worktrees; see [GUIDE.md](GUIDE.md#7-without-the-workflow) |

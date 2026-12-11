@@ -52,6 +52,26 @@ model. When the prompt names a phase, do **only** that phase:
 
 With no phase named, run all steps in one go.
 
+**The plan is approved before any code.** End `.factory/plan.md` with:
+
+```markdown
+### Test cases
+1. <input or state> -> <expected result>   (test file: <path>)
+<the main case, then edge cases: empty and boundary values, invalid input,
+failure paths; for security-relevant code, the attack cases>
+
+### Open questions
+1. <a question a human can answer in a sentence, with the assumption the plan
+   makes until then>
+<or "None">
+```
+
+When something in the ticket is unclear, do not stop: write your best plan,
+state what you assumed, and ask under Open questions. If `.factory/issue.md`
+ends with `## Answers` sections, the human answered your questions: follow
+them and rewrite the plan. In the code phase, write the plan's test cases
+first, including every edge case, and see them fail before the code exists.
+
 ### 1. Intake
 
 - Read the issue from `.factory/issue.md`. The workflow saves it there. If
@@ -67,8 +87,8 @@ With no phase named, run all steps in one go.
   where it goes wrong. Check recent changes to that code (`git log -p` on the
   files involved). Find similar code in the repo that works and list how it
   differs. Then state **one** hypothesis: "X is the root cause because Y",
-  citing file:line. If you cannot form one from the code, the issue is too
-  vague: stop.
+  citing file:line. If you cannot form one from the code, ask what you need
+  under Open questions in the plan.
 
 ### 2. Size check
 
@@ -80,7 +100,6 @@ Stop if any of these is true. A human should handle it.
 - It changes CI or workflow files (`.github/`, `azure-pipelines.yml`,
   `bitbucket-pipelines.yml`), release or deploy config, or stored secrets
   and credentials.
-- The issue is too vague to name the expected behavior.
 
 Authentication, authorization and cryptography code is allowed. If you change
 it, add a `## Security` section to the PR body: what an attacker could try
@@ -200,12 +219,6 @@ When a step says stop, revert your code changes and write
 what a human would need to decide. Then end the run. The workflow posts it as
 a comment and moves the issue to `factory:needs-human`. Outside the workflow,
 post it yourself with `gh issue comment <N>`.
-
-If you stopped because the ticket is unclear, end `stop.md` with a
-`## Questions` section: numbered questions a human can answer in a sentence
-each. The factory shows them and reruns with the answers added to
-`.factory/issue.md` under `## Answers`; treat those answers as part of the
-ticket.
 
 ## Hard Rules
 

@@ -10,7 +10,6 @@ kit=$(cd "$(dirname "$self")/.." && pwd)
 case "${1:-help}" in
   init) shift; exec bash "$kit/scripts/init.sh" "$@" ;;
   run) shift; exec bash "$kit/scripts/run-local.sh" "$@" ;;
-  approve) shift; FACTORY_APPROVE_PLAN=1 exec bash "$kit/scripts/run-local.sh" "$@" ;;
   ui) shift
     b="$BASH"; if command -v cygpath > /dev/null; then b=$(cygpath -w "$BASH"); fi  # Git Bash: Node needs a Windows path
     FACTORY_BASH="$b" exec node "$kit/local/studio.js" "$@" ;;
@@ -25,9 +24,11 @@ agent-factory: turns tickets and requirements into tested, reviewed pull request
   factory run 12                a GitHub issue, or a ticket number in your ticket system
   factory run PROJ-123          a Jira ticket
   factory run ado:4567          an Azure Boards work item
-  factory run spec.md           a requirement document: split into tickets for you to approve
+  factory run spec.md           a requirement document (.md, .txt or .docx)
   factory run "add a --json flag to list"     the same, in your words
-  factory approve 12            approve the plan the factory posted on a feature ticket
+
+Every run writes a plan first and asks you to approve it, answer its open
+questions (the plan is then revised), or reject it. Nothing is built before you approve.
   factory update                get the latest factory
   factory version
 

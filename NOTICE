@@ -8,8 +8,6 @@ Adapted files:
   skills/orch-refine-code
 - plugins/agent-factory/skills/add-feature/SKILL.md, from ECC's
   skills/orch-add-feature
-- plugins/agent-factory/skills/decompose/SKILL.md, from ECC's
-  commands/epic-decompose and skills/orch-build-mvp (slicing a spec)
 - plugins/agent-factory/agents/merge-reviewer.md, from ECC's
   agents/code-reviewer.md
 - plugins/agent-factory/agents/security-reviewer.md, from ECC's

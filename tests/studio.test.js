@@ -117,14 +117,14 @@ function startConsole(cwd, env) {
   let runId;
   await test('run: starts run-local.sh in that project, shows its output; nothing to approve or stop after', async () => {
     assert.strictEqual((await post(port, '/api/run', { project: 0, work: '--help' })).status, 400);
-    const r = await post(port, '/api/run', { project: 0, work: 'nonsense', answers: 'three per ten minutes' });
+    const r = await post(port, '/api/run', { project: 0, work: 'nonsense' });
     assert.strictEqual(r.status, 200);
     runId = r.body.run;
     const run = await waitRun(runId);
     assert.notStrictEqual(run.exit, 0);
     assert.match(run.log, /factory: /);
     assert.strictEqual(path.resolve(run.project).toLowerCase(), path.resolve(a).toLowerCase());
-    assert.strictEqual((await post(port, '/api/answer', { run: runId, yes: true })).status, 409);
+    assert.strictEqual((await post(port, '/api/answer', { run: runId, action: 'approve' })).status, 409);
     assert.strictEqual((await post(port, '/api/stop', { run: runId })).status, 409);
   });
 
