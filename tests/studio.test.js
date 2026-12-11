@@ -112,6 +112,14 @@ function startConsole(cwd, env) {
     assert.doesNotMatch(s, /sk-secret/);
     assert.strictEqual(JSON.parse(s).projects[0].secretsSet.ANTHROPIC_API_KEY, true);
     assert.strictEqual(JSON.parse(s).projects[0].settings.FACTORY_MODEL_REVIEW, 'opus');
+    assert.strictEqual(JSON.parse(s).projects[0].secretsFrom.ANTHROPIC_API_KEY, 'saved');
+  });
+
+  await test('remove saved key: only known keys; the key is gone from credentials and shown as not set', async () => {
+    assert.strictEqual((await post(port, '/api/forget-key', { key: 'PATH' })).status, 400);
+    assert.strictEqual((await post(port, '/api/forget-key', { key: 'ANTHROPIC_API_KEY' })).status, 200);
+    assert.doesNotMatch(fs.readFileSync(path.join(home, 'credentials'), 'utf8'), /ANTHROPIC_API_KEY/);
+    assert.strictEqual((await get('/api/state')).projects[0].secretsSet.ANTHROPIC_API_KEY, false);
   });
 
   let runId;

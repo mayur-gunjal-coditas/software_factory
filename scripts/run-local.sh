@@ -46,13 +46,17 @@ load() { # file allowed-pattern
     line=${line%$'\r'}
     case "$line" in ''|'#'*) continue ;; esac
     k=${line%%=*}; v=${line#*=}
-    [[ "$k" =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ "$k" =~ $2 ]] || continue
+    [[ "$k" =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ "$k" =~ $2 ]] && [ -n "$v" ] || continue  # empty means not set
     [ -n "${!k+x}" ] || export "$k=$v"
   done < "$1"
 }
+key_src="your saved keys (~/.agent-factory/credentials)"
+[ -z "${ANTHROPIC_API_KEY:-}" ] || key_src="your environment variables"
 load "$root/.agent-factory.env" '^FACTORY_'
 load "${FACTORY_CREDENTIALS:-$HOME/.agent-factory/credentials}" '^(FACTORY_|[A-Z0-9_]*(_API_KEY|_TOKEN|_PAT)$|JIRA_EMAIL$|BITBUCKET_USER$|ANTHROPIC_)'
 
+# An empty key is no key: the agent CLI then uses its own login (claude login, codex login, ...).
+for k in ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY OPENROUTER_API_KEY; do [ -n "${!k:-}" ] || unset "$k"; done
 command -v node > /dev/null || die "Node.js 18 or later is needed"
 export AGENT="${FACTORY_AGENT:-opencode}"
 MODEL_PLAN="${FACTORY_MODEL_BIG:-${FACTORY_MODEL:-}}"
@@ -207,6 +211,14 @@ phase() { # name, model, [extra instructions]
         --plugin-dir .factory/kit/plugins/agent-factory --permission-mode dontAsk --allowedTools "$claude_tools" \
         --max-turns 80 --no-session-persistence --output-format json ${2:+--model "$2"} > "$work/phase.json" || st=$?
       node "$kit/scripts/lib/usage.js" record "$1" "$work/usage.jsonl" < "$work/phase.json"
+      if [ "$st" != 0 ] && grep -qiE 'invalid api key|authentication_error|not logged in|please run /login' "$work/phase.json"; then
+        if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+          msg="Claude Code rejected the ANTHROPIC_API_KEY from $key_src. Remove it to use your Claude Code login (factory ui > Settings > Remove saved key), or save a valid key."
+        else
+          msg="Claude Code is not signed in. Run claude once in a terminal and log in, or save an ANTHROPIC_API_KEY."
+        fi
+        echo "factory: $msg"; echo "$msg" > .factory/stop.md
+      fi
       (exit "$st") ;;
     codex) env -u GH_TOKEN -u GITHUB_TOKEN codex exec --full-auto ${2:+-m "$2"} "$prompt" ;;
     antigravity) env -u GH_TOKEN -u GITHUB_TOKEN agy -p "$prompt" ${2:+--model "$2"} --dangerously-skip-permissions --print-timeout 20m ;;

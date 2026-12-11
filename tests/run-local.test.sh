@@ -44,7 +44,8 @@ EOF
 # Fake Claude Code: writes the plan and answers in --output-format json, with usage.
 cat > "$stub/claude" <<'EOF2'
 #!/usr/bin/env bash
-echo "plan claude" >> "$AGENT_LOG"
+if [ "${ANTHROPIC_API_KEY-unset}" = bad ]; then echo '{"type":"result","is_error":true,"result":"Invalid API key · Fix external API key"}'; exit 1; fi
+echo "plan claude key=${ANTHROPIC_API_KEY-unset}" >> "$AGENT_LOG"
 echo "Plan: change app.txt" > .factory/plan.md
 echo '{"type":"result","result":"Plan written","usage":{"input_tokens":1000,"cache_read_input_tokens":500,"output_tokens":20},"total_cost_usd":0.01}'
 EOF2
@@ -183,6 +184,17 @@ FACTORY_AGENT=claude bash "$runlocal" 5 > "$t/out" 2>&1
 check "claude -> usage per phase and a run total, from its JSON output" \
   'grep -q "factory: usage plan: 1,500 in, 20 out, \$0.0100" "$t/out" && grep -q "factory: usage total: 6,000 in" "$t/out" &&
    grep -q "Plan written" "$t/out"'
+
+new_repo
+printf 'ANTHROPIC_API_KEY=\n' > "$t/creds"
+FACTORY_CREDENTIALS="$t/creds" FACTORY_AGENT=claude bash "$runlocal" 5 > /dev/null 2>&1
+check "empty saved ANTHROPIC_API_KEY -> not passed to Claude Code, which uses its own login" 'grep -q "key=unset" "$AGENT_LOG"'
+
+new_repo
+ANTHROPIC_API_KEY=bad FACTORY_AGENT=claude bash "$runlocal" 5 > "$t/out" 2>&1
+check "rejected API key -> says which key and how to use the Claude Code login instead, nothing pushed" \
+  'grep -q "factory: Claude Code rejected the ANTHROPIC_API_KEY from your environment variables" "$t/out" &&
+   grep -q "handed back" "$t/out" && ! pushed'
 
 new_repo
 printf 'FACTORY_TEST_CMD=grep -q two app.txt && touch from-config\nGH_TOKEN=stolen\nFACTORY_X=$(touch pwned)\n' > .agent-factory.env

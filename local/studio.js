@@ -68,8 +68,9 @@ function projectInfo(root) {
   for (const k of SETTINGS) if (saved[k] !== undefined) settings[k] = saved[k];
   const creds = readKv(CREDS);
   const secretsSet = {}; // only whether each is set: secret values never leave this process
-  for (const k of SECRETS) secretsSet[k] = Boolean(creds[k] || process.env[k]);
-  return { path: root, name: path.basename(root), host, repo, configured: fs.existsSync(path.join(root, '.agent-factory.env')), settings, secretsSet };
+  const secretsFrom = {}; // 'env' wins over 'saved' in a run, as in run-local.sh
+  for (const k of SECRETS) { secretsSet[k] = Boolean(creds[k] || process.env[k]); if (secretsSet[k]) secretsFrom[k] = process.env[k] ? 'env' : 'saved'; }
+  return { path: root, name: path.basename(root), host, repo, configured: fs.existsSync(path.join(root, '.agent-factory.env')), settings, secretsSet, secretsFrom };
 }
 
 // --- Runs ---
@@ -162,6 +163,11 @@ async function post(req, res, route) {
     const root = addProject(dir);
     return root ? json(res, 200, { message: 'Added.', path: root }) : json(res, 400, { message: 'That folder is not inside a git repository.' });
   }
+  if (route === 'forget-key') { // removes one saved key; the agent then uses its own login
+    if (!SECRETS.includes(b.key)) return json(res, 400, { message: 'Unknown key.' });
+    if (fs.existsSync(CREDS)) fs.writeFileSync(CREDS, fs.readFileSync(CREDS, 'utf8').split(/\r?\n/).filter((l) => !l.startsWith(b.key + '=')).join('\n'), { mode: 0o600 });
+    return json(res, 200, { message: `Removed the saved ${b.key}.` });
+  }
   if (route === 'clear-runs') { // finished runs only; a run still going is kept
     let n = 0;
     for (const id of [...runs.keys()]) {
@@ -233,7 +239,7 @@ function tickets(res, project) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://local');
-  const m = /^\/api\/(setup|run|answer|stop|projects|clear-runs)$/.exec(url.pathname);
+  const m = /^\/api\/(setup|run|answer|stop|projects|clear-runs|forget-key)$/.exec(url.pathname);
   if (req.method === 'POST' && m) return post(req, res, m[1]);
   if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Not allowed');
   if (url.pathname === '/api/state') {

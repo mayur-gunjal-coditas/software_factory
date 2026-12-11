@@ -440,7 +440,12 @@ function settingsForm(fields, note, submitLabel) {
     else el = h('input', { id, type: f.secret ? 'password' : 'text', autocomplete: 'off', value: draft[f.k] ?? (f.secret ? '' : p.settings[f.k] || ''), placeholder: f.secret ? (p.secretsSet[f.k] ? 'saved (leave empty to keep)' : '') : f.ph || '' });
     inputs[f.k] = el;
     el.oninput = () => { draft[f.k] = el.value; };
-    return h('div', { class: f.full ? 'full' : '' }, h('label', { for: id }, f.label, f.hint ? h('span', { class: 'hint' }, ' ' + f.hint) : null), el);
+    const from = f.secret && (p.secretsFrom || {})[f.k];
+    const forget = from === 'saved' ? h('button', { type: 'button', class: 'ghost', onclick: async () => {
+      if (!confirm(`Remove the saved ${f.k}? Without it, the agent uses its own login.`)) return;
+      try { toast((await api('/api/forget-key', { key: f.k })).message); route(); } catch (e) { toast(e.message); }
+    } }, 'Remove saved key') : from === 'env' ? h('span', { class: 'hint' }, 'Set in your environment variables; it wins over a saved key. Remove it there to use the agent’s own login.') : null;
+    return h('div', { class: f.full ? 'full' : '' }, h('label', { for: id }, f.label, f.hint ? h('span', { class: 'hint' }, ' ' + f.hint) : null), el, forget);
   };
   const form = h('form', { class: 'form' }, fields.map(field), h('p', { class: 'hint full' }, note),
     h('div', { class: 'full row' }, h('button', { type: 'submit' }, submitLabel)));

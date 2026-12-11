@@ -48,6 +48,13 @@ it). The repo you started it in is your first project; add more under
 
 Keep the terminal open while the console is in use; Ctrl+C stops it.
 
+**API keys are optional.** With no key (or an empty one), the agent uses its
+own login: for Claude Code, the account you signed in with by running
+`claude`. A saved key wins over that login; **Remove saved key** in Settings
+deletes it. A key set in your environment variables wins over both, so remove
+it there. If the key is rejected, the run says which key and where it came
+from.
+
 **What a run does.** The planner reads the ticket and your code, and writes a
 plan with test cases (edge cases included) and open questions. The run waits
 for you: **Approve and build**, **Send answers** (the plan is rewritten with
