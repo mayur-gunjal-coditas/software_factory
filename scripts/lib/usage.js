@@ -8,8 +8,10 @@
 const fs = require('fs');
 
 const n = (x) => Math.round(Number(x) || 0).toLocaleString('en-US');
+// Turns and seconds go last, so readers of the older line format still match.
+const steps = (u) => (u.turns || u.secs ? `, ${u.turns} turn${u.turns === 1 ? '' : 's'}, ${u.secs}s` : '');
 const line = (label, u) => u
-  ? `factory: usage ${label}: ${n(u.in)} in, ${n(u.out)} out, $${u.cost.toFixed(4)}`
+  ? `factory: usage ${label}: ${n(u.in)} in, ${n(u.out)} out, $${u.cost.toFixed(4)}${steps(u)}`
   : `factory: usage ${label}: not measured for this agent`;
 
 function parse(text) {
@@ -25,6 +27,8 @@ function parse(text) {
       in: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0),
       out: u.output_tokens || 0,
       cost: Number(j.total_cost_usd) || 0,
+      turns: Number(j.num_turns) || 0,
+      secs: Math.round((Number(j.duration_ms) || 0) / 1000),
     },
   };
 }
@@ -38,10 +42,10 @@ function record(phase, file, text) {
 
 function total(file) {
   if (!fs.existsSync(file)) return line('total', null);
-  const t = { in: 0, out: 0, cost: 0 };
+  const t = { in: 0, out: 0, cost: 0, turns: 0, secs: 0 };
   for (const l of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
     const r = JSON.parse(l);
-    t.in += r.in; t.out += r.out; t.cost += r.cost;
+    t.in += r.in; t.out += r.out; t.cost += r.cost; t.turns += r.turns || 0; t.secs += r.secs || 0;
   }
   return line('total', t);
 }

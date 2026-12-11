@@ -214,7 +214,10 @@ async function run() {
   await test('usage: Claude JSON gives tokens (cache included) and cost; other output is not measured', () => {
     const u = require('../scripts/lib/usage.js');
     const r = u.parse(JSON.stringify({ result: 'ok', usage: { input_tokens: 10, cache_creation_input_tokens: 5, output_tokens: 3 }, total_cost_usd: 0.5 }));
-    assert.deepStrictEqual(r, { result: 'ok', usage: { in: 15, out: 3, cost: 0.5 } });
+    assert.deepStrictEqual(r, { result: 'ok', usage: { in: 15, out: 3, cost: 0.5, turns: 0, secs: 0 } });
+    const t = u.parse(JSON.stringify({ result: 'ok', usage: { input_tokens: 1 }, total_cost_usd: 0.25, num_turns: 4, duration_ms: 75400 }));
+    assert.deepStrictEqual(t.usage, { in: 1, out: 0, cost: 0.25, turns: 4, secs: 75 });
+    assert.match(u.record('code', path.join(tmp, 'u.jsonl'), JSON.stringify({ result: 'r', usage: {}, num_turns: 1, duration_ms: 2000 })), /usage code: 0 in, 0 out, \$0\.0000, 1 turn, 2s$/);
     assert.strictEqual(u.parse('not json'), null);
   });
 

@@ -44,7 +44,14 @@ it). The repo you started it in is your first project; add more under
 - **Runs:** every run, kept after the console stops. A run's page shows its
   stages, the review findings, tokens and cost, and the full log, with the
   next step as a button: approve the plan, answer its open questions, reject
-  it, open the PR, or stop the run.
+  it, open the PR, or stop the run. The header shows the run's cost and
+  tokens; each stage card shows its turns, cost and time (measured for
+  Claude Code). **Merge confidence** is a five-part bar, one part per
+  reviewer check (correctness, test evidence, regression risk, security,
+  reversibility), with one line of evidence each. The **Timeline** folds the
+  log by stage ("Builder · 2 agent runs · 6m 52s") and folds long agent
+  output into one row; **Follow** keeps the newest stage open and scrolled to
+  its end.
   **Remove finished runs** deletes the finished runs and their logs; a run
   still going is kept.
 

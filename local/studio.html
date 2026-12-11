@@ -107,7 +107,30 @@
   .action p { margin: 0 0 8px; }
   .finding { display: grid; grid-template-columns: 90px 80px 1fr; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .sev { font-weight: 700; font-size: 12px; } .sev.CRITICAL, .sev.HIGH { color: var(--red); } .sev.MEDIUM { color: var(--amber); } .sev.LOW { color: var(--muted); }
-  pre.log { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px; max-height: 520px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 var(--mono); color: var(--muted); margin: 0; }
+  .stage .foot { font-size: 12px; color: var(--muted); }
+  /* merge confidence: one segment per check */
+  .conf { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+  .seg { display: inline-flex; gap: 3px; vertical-align: middle; margin-left: 8px; }
+  .seg i { width: 14px; height: 10px; border-radius: 2px; background: var(--line2); }
+  .seg i.High { background: var(--green); } .seg i.Medium { background: var(--amber); } .seg i.Low { background: var(--red); }
+  .check { display: grid; grid-template-columns: 22px 1fr; gap: 4px 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .check .High { color: var(--green); } .check .Medium { color: var(--amber); } .check .Low { color: var(--red); }
+  .check p { grid-column: 2; margin: 0; color: var(--muted); }
+  /* timeline: one entry per stage, folded */
+  .tl { list-style: none; margin: 0; padding: 0 0 0 18px; border-left: 2px solid var(--line2); }
+  .tl > li { position: relative; margin-bottom: 10px; }
+  .tl > li::before { content: ''; position: absolute; left: -25px; top: 13px; width: 12px; height: 12px; border-radius: 50%; background: var(--green); border: 2px solid var(--card); }
+  .tl > li.active::before { background: var(--accent); animation: pulse 1.4s ease-in-out infinite; } .tl > li.failed::before { background: var(--red); }
+  .tl summary { cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--card2); border: 1px solid var(--line); border-radius: 10px; }
+  .tl summary .m { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .tl .runs { font-size: 12px; border: 1px solid var(--line2); border-radius: 6px; padding: 0 8px; color: var(--muted); }
+  .tl .log { margin-top: 8px; }
+  .log .step { color: var(--text); }
+  .log details summary { display: inline; padding: 0; background: none; border: 0; color: var(--accent2); }
+  .log details > div { padding-left: 14px; border-left: 1px solid var(--line2); }
+  .switch { display: inline-flex; align-items: center; gap: 8px; } .switch input { width: auto; }
+  @media (prefers-reduced-motion: reduce) { .tl > li.active::before { animation: none; } }
+  pre.log, .log { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px; max-height: 520px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 var(--mono); color: var(--muted); margin: 0; }
   .empty { color: var(--muted); padding: 24px; text-align: center; border: 1px dashed var(--line2); border-radius: 12px; }
   #toast { position: fixed; bottom: 20px; right: 20px; max-width: 420px; background: var(--card); border: 1px solid var(--red); color: var(--text); padding: 12px 16px; border-radius: 10px; display: none; }
   #toast.show { display: block; }
@@ -157,6 +180,9 @@ async function api(path, body) {
 const ago = (iso) => { const s = (Date.now() - new Date(iso)) / 1000; return s < 60 ? 'now' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; };
 const titleOf = (r) => /^\d+$/.test(r.title) ? 'Issue #' + r.title : /^gh:\d+$/.test(r.title) ? 'Issue #' + r.title.slice(3) : r.title;
 const money = (x) => '$' + (x < 1 ? x.toFixed(3) : x.toFixed(2));
+const dur = (s) => s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm ' + (s % 60) + 's' : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm'; // no-break: "6m 52s" never wraps
+const tok = (n) => n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' : (n / 1e6).toFixed(1) + 'M';
+const spend = (u) => [u.turns ? u.turns + (u.turns === 1 ? ' turn' : ' turns') : '', u.cost ? money(u.cost) : '', u.secs ? dur(u.secs) : ''].filter(Boolean).join(' · ');
 const KEY_FOR = { claude: 'ANTHROPIC_API_KEY', codex: 'OPENAI_API_KEY', antigravity: 'GEMINI_API_KEY', opencode: 'OPENROUTER_API_KEY' };
 
 // ---------- reading a run's log ----------
@@ -177,9 +203,12 @@ function analyze(r) {
   const reviews = [...log.matchAll(/^factory: review: (\d+) blocking\n((?: {2}\| .*\n?)*)/gm)];
   const lastReview = reviews.length ? reviews[reviews.length - 1] : null;
   const findings = lastReview ? lastReview[2].split('\n').map((l) => l.slice(4)).map((l) => l.match(/^- \[(\w+)\] \[(\w+)\] (.*)$/)).filter(Boolean).map((m) => ({ sev: m[1], lens: m[2], text: m[3] })) : [];
-  const usage = [...log.matchAll(/^factory: usage (\w+): ([\d,]+) in, ([\d,]+) out, \$([\d.]+)/gm)].map((m) => ({ phase: m[1], in: +m[2].replace(/,/g, ''), out: +m[3].replace(/,/g, ''), cost: +m[4] }));
+  const usage = [...log.matchAll(USAGE)].map(useOf);
   const total = usage.filter((u) => u.phase === 'total');
   const cost = total.length ? total[total.length - 1].cost : usage.reduce((s, u) => s + (u.phase === 'total' ? 0 : u.cost), 0);
+  const tokens = total.length ? total[total.length - 1].in + total[total.length - 1].out : usage.reduce((s, u) => s + (u.phase === 'total' ? 0 : u.in + u.out), 0);
+  const used = (ph) => usage.filter((u) => u.phase === ph).reduce((t, u) => ({ turns: t.turns + u.turns, cost: t.cost + u.cost, secs: t.secs + u.secs }), { turns: 0, cost: 0, secs: 0 });
+  const conf = lastReview ? confidence(lastReview[2].split('\n').map((l) => l.slice(4)).join('\n')) : null;
   const rounds = (log.match(/factory: fixing review findings/g) || []).length;
   const tests = (log.match(/^factory: tests: (\w+)/m) || [])[1];
 
@@ -225,9 +254,58 @@ function analyze(r) {
       pr: pr ? 'PR opened\nhuman merges' : handed ? 'handed back\nwith a reason' : 'opens the PR\nwhen all gates pass',
     }[d.key];
     const retry = !r.running && needs[d.key] && kept.includes(needs[d.key]) ? d.key : null;
-    return { ...d, state, status, box, retry };
+    const foot = { plan: 'plan', code: 'code', review: 'review', pr: 'docs' }[d.key];
+    return { ...d, state, status, box, retry, foot: foot ? spend(used(foot)) : '' };
   });
-  return { kind, phases, kept, from, pr, handed, stopText, plan, questions, findings, usage, cost, rounds, tests, outcome, label, stages, head };
+  return { kind, phases, kept, from, pr, handed, stopText, plan, questions, findings, conf, usage, cost, tokens, rounds, tests, outcome, label, stages, head };
+}
+
+// "factory: usage code: 1,500 in, 20 out, $0.0100, 3 turns, 42s" (turns and seconds only from newer runs)
+const USAGE = /^factory: usage (\w+): ([\d,]+) in, ([\d,]+) out, \$([\d.]+)(?:, (\d+) turns?, (\d+)s)?/gm;
+const useOf = (m) => ({ phase: m[1], in: +m[2].replace(/,/g, ''), out: +m[3].replace(/,/g, ''), cost: +m[4], turns: +(m[5] || 0), secs: +(m[6] || 0) });
+
+// The review's merge confidence: an overall rating and one line per check. null when the review wrote none.
+const RATING = { high: 'High', med: 'Medium', medium: 'Medium', low: 'Low' };
+function confidence(text) {
+  const checks = [...text.matchAll(/^(Correctness|Test evidence|Regression risk|Security|Reversibility): *(High|Medium|Med|Low)\b\.? *(.*)$/gmi)]
+    .map((m) => ({ name: m[1], rating: RATING[m[2].toLowerCase()], why: m[3].trim() }));
+  const said = (text.match(/^Merge confidence: *(High|Medium|Med|Low)\b/mi) || [])[1];
+  if (!said && !checks.length) return null;
+  const worst = ['Low', 'Medium', 'High'].find((x) => checks.some((c) => c.rating === x));
+  return { overall: said ? RATING[said.toLowerCase()] : worst, checks };
+}
+
+// The log grouped by stage, in order of first appearance; each agent phase started counts as a run.
+const STEP_NAMES = { setup: 'Setup', plan: 'Planner', code: 'Builder', review: 'Reviewers', docs: 'Docs writer', tests: 'Tests', finish: 'Pull request' };
+function timeline(log) {
+  const groups = [], at = {};
+  let cur;
+  const go = (key) => { cur = at[key] || (at[key] = groups[groups.push({ key, name: STEP_NAMES[key], runs: 0, turns: 0, cost: 0, secs: 0, lines: [] }) - 1]); };
+  go('setup');
+  for (const l of log.split('\n')) {
+    let m;
+    if ((m = /^factory: (plan|code|review|docs) phase/.exec(l))) { go(m[1]); cur.runs += 1; }
+    else if (/^factory: plan given/.test(l)) go('plan');
+    else if (/^factory: rerunning /.test(l)) go('tests');
+    USAGE.lastIndex = 0;
+    if ((m = USAGE.exec(l))) { if (m[1] !== 'total') { const u = useOf(m); cur.turns += u.turns; cur.cost += u.cost; cur.secs += u.secs; } continue; }
+    if (/^factory: usage /.test(l)) continue; // "not measured": nothing to show
+    if (l.trim()) cur.lines.push(l);
+    if (/^factory: tests: /.test(l)) go('finish');
+  }
+  return groups.filter((g) => g.runs || g.lines.length);
+}
+
+// Factory progress lines stay visible; longer runs of agent output fold into one row.
+function chunks(lines) {
+  const out = [];
+  let run = [];
+  const flush = () => { if (run.length > 3) out.push({ fold: run }); else out.push(...run.map((text) => ({ text }))); run = []; };
+  for (const l of lines) {
+    if (/^(agent-)?factory( ui)?: /.test(l)) { flush(); out.push({ text: l, step: true }); } else run.push(l);
+  }
+  flush();
+  return out;
 }
 
 // ---------- state ----------
@@ -252,6 +330,7 @@ function stageCards(a, r) {
     h('div', { class: 't' }, h('div', { class: 'ic', 'aria-hidden': 'true' }, s.ic), h('div', {}, h('div', { class: 'n' }, s.name), h('div', { class: 's' }, s.status))),
     h('div', { class: 'bar' }, h('i')),
     h('div', { class: 'box' }, s.box),
+    s.foot ? h('div', { class: 'foot mono' }, s.foot) : null,
     s.retry && r && !/factory-plan-/.test(r.work) ? h('button', { class: 'ghost', title: 'Rerun this step and the ones after it, with the work kept from this run', onclick: () => start('/api/run', { project: S.projects.findIndex((p) => p.path === r.project), work: r.work, from: s.retry }) }, 'Retry from here') : null)));
 }
 
@@ -288,7 +367,18 @@ function actions(r, a) {
 
 function findingsCard(a) {
   if (!a.findings.length && !a.stages.find((s) => s.key === 'review' && s.state !== 'queued' && s.state !== 'skipped')) return null;
+  const c = a.conf;
+  const toReview = c ? c.checks.filter((x) => x.rating !== 'High').length : 0;
   return h('div', { class: 'card' }, h('h2', {}, 'Review findings'),
+    c ? h('div', {},
+      h('div', { class: 'conf' },
+        h('div', {}, h('b', {}, 'Merge confidence: ' + c.overall),
+          h('span', { class: 'seg', 'aria-hidden': 'true' }, c.checks.map((x) => h('i', { class: x.rating, title: x.name + ': ' + x.rating })))),
+        h('span', { class: 'sub' }, toReview ? `${toReview} check${toReview > 1 ? 's' : ''} need${toReview > 1 ? '' : 's'} review` : 'All checks high')),
+      c.checks.map((x) => h('div', { class: 'check' },
+        h('span', { class: x.rating, 'aria-hidden': 'true' }, x.rating === 'High' ? '✓' : x.rating === 'Medium' ? '!' : '✕'),
+        h('b', {}, x.name, h('span', { class: 'sub' }, ' · ' + x.rating)), x.why ? h('p', {}, x.why) : null)),
+      h('div', { style: 'height:14px' })) : null,
     a.findings.length ? a.findings.map((f) => h('div', { class: 'finding' }, h('span', { class: 'sev ' + f.sev }, f.sev), h('span', { class: 'sub' }, f.lens), h('span', {}, f.text)))
       : h('p', { class: 'sub' }, 'No findings yet.'),
     a.rounds ? h('p', { class: 'sub' }, `Sent back to the builder ${a.rounds} time(s).`) : null);
@@ -373,7 +463,7 @@ function currentRun(r) {
   return [
     h('div', { class: 'card' },
       h('div', { class: 'runhead' },
-        h('div', {}, h('h2', {}, titleOf(r)), h('div', { class: 'sub' }, r.project.split(/[\\/]/).pop(), ' · ', h('span', { class: 'mono' }, r.id.slice(-4).toUpperCase()), ' · ', a.label, ' · ', ago(r.started))),
+        h('div', {}, h('h2', {}, titleOf(r)), h('div', { class: 'sub' }, r.project.split(/[\\/]/).pop(), ' · ', h('span', { class: 'mono' }, r.id.slice(-4).toUpperCase()), ' · ', a.label, ' · ', ago(r.started), spent(a))),
         h('div', { class: 'row', style: 'margin:0' }, statusPill(a), h('button', { class: 'ghost', onclick: () => { location.hash = '#/run/' + r.id; } }, 'Open run'))),
       actions(r, a), stageCards(a)),
     h('div', { class: 'grid2' }, h('div', { class: 'card' }, h('h2', {}, 'Agent activity'), activity(r)), h('div', { class: 'card' }, h('h2', {}, 'Output'), output(r))),
@@ -423,6 +513,31 @@ function runsView() {
     runsTable(S.runs, true))];
 }
 
+const spent = (a) => a.tokens ? ` · ${money(a.cost)} · ${tok(a.tokens)} tokens` : '';
+const folds = new Map(); // fold key -> open or shut, as the person left it; survives the redraws
+let follow = true; // keep the newest stage open and its output scrolled to the end
+function folder(k, byDefault, head, body) {
+  const d = h('details', { open: folds.has(k) ? folds.get(k) : byDefault });
+  d.append(h('summary', { onclick: () => folds.set(k, !d.open) }, ...head), body); // click runs before the toggle
+  return d;
+}
+function timelineCard(r, a) {
+  const groups = timeline(r.log || '');
+  const last = groups.length - 1;
+  const k = (x) => r.id + ':' + x;
+  const sw = h('input', { type: 'checkbox', role: 'switch', id: 'follow', checked: follow });
+  sw.onchange = () => { follow = sw.checked; runView.load(); };
+  return h('div', { class: 'card' },
+    h('div', { class: 'runhead' }, h('h2', { style: 'margin:0' }, 'Timeline'), h('label', { class: 'switch hint', for: 'follow' }, sw, 'Follow')),
+    h('ol', { class: 'tl' }, groups.map((g, i) => h('li', { class: i < last ? '' : r.running ? 'active' : a.outcome === 'failed' ? 'failed' : '' },
+      folder(k(g.key), follow && i === last,
+        [h('b', {}, g.name), g.runs ? h('span', { class: 'runs' }, g.runs + (g.runs > 1 ? ' agent runs' : ' agent run')) : null, h('span', { class: 'm mono' }, spend(g))],
+        h('div', { class: 'log', 'data-k': g.key }, chunks(g.lines).map((c, j) => c.fold
+          ? folder(k(g.key + ':' + j), false, [`▸ Agent output · ${c.fold.length} lines `, h('span', { class: 'sub' }, c.fold[0].trim().slice(0, 80))], h('div', {}, c.fold.join('\n')))
+          : h('div', { class: c.step ? 'step' : '' }, c.text))))))),
+    folder(k('raw'), false, [h('b', {}, 'Full log')], h('pre', { class: 'log', 'data-k': 'raw' }, r.log)));
+}
+
 function runView(id) {
   const box = h('div', {}, h('p', { class: 'sub' }, 'Loading…'));
   const load = async () => {
@@ -430,14 +545,14 @@ function runView(id) {
       const r = await api('/api/runs/' + id);
       if (r.running) detail = id; else detail = null;
       const a = analyze(r);
-      const log = h('pre', { class: 'log' }, r.log);
+      const scrolled = {};
+      for (const e of box.querySelectorAll('[data-k]')) scrolled[e.dataset.k] = e.scrollTop;
       box.replaceChildren(...[
         h('div', { class: 'card' }, h('div', { class: 'runhead' },
-          h('div', {}, h('h2', {}, titleOf(r)), h('div', { class: 'sub' }, r.project, ' · started ', ago(r.started), a.kind ? ' · ' + a.kind : '', a.phases.length ? ' · ' + a.phases.join(' → ') : '')),
+          h('div', {}, h('h2', {}, titleOf(r)), h('div', { class: 'sub' }, r.project, ' · started ', ago(r.started), a.kind ? ' · ' + a.kind : '', a.phases.length ? ' · ' + a.phases.join(' → ') : '', spent(a))),
           statusPill(a)), actions(r, a), r.type === 'run' ? stageCards(a, r) : null),
-        findingsCard(a), usageCard(a),
-        h('div', { class: 'card' }, h('h2', {}, 'Full log'), log)].filter(Boolean));
-      log.scrollTop = log.scrollHeight;
+        findingsCard(a), usageCard(a), timelineCard(r, a)].filter(Boolean));
+      for (const e of box.querySelectorAll('[data-k]')) e.scrollTop = follow ? e.scrollHeight : scrolled[e.dataset.k] || 0;
     } catch (e) { box.replaceChildren(h('div', { class: 'empty' }, e.message)); }
   };
   runView.load = load; load();
@@ -556,7 +671,7 @@ function poll() {
   timer = setTimeout(async () => {
     // Never redraw under someone typing (answers, settings).
     const f = document.activeElement;
-    if (f && (f.tagName === 'TEXTAREA' || f.tagName === 'INPUT' || f.tagName === 'SELECT')) { poll(); return; }
+    if (f && (f.tagName === 'TEXTAREA' || f.tagName === 'INPUT' && f.type !== 'checkbox' || f.tagName === 'SELECT')) { poll(); return; }
     const [, view, id] = (location.hash || '#/overview').split('/');
     if (view === 'run' && id && runView.load) { await runView.load(); try { await refresh(); } catch { /* shown next time */ } poll(); return; }
     if (view === 'overview' || view === 'runs' || !view) { route(); return; }

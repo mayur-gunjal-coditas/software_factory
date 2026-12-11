@@ -40,11 +40,23 @@ Blocking: <number of CRITICAL + HIGH findings>
 - [HIGH] [security] <title>: <path>:<line>. Failure: <input -> outcome>. Fix: <one line>
 - [MEDIUM] [code] ...
 
+Merge confidence: <High | Medium | Low>
+Correctness: <High | Medium | Low>. <one line of evidence>
+Test evidence: <High | Medium | Low>. <one line of evidence>
+Regression risk: <High | Medium | Low>. <one line of evidence>
+Security: <High | Medium | Low>. <one line of evidence>
+Reversibility: <High | Medium | Low>. <one line of evidence>
+
 ux: not applicable
 ```
 
 Use the severities CRITICAL, HIGH, MEDIUM, LOW and the lenses code,
 security, ux. With nothing to report, write `Blocking: 0` and `No findings.`
+
+The confidence lines are the merge-reviewer's table, one line per
+dimension, with `Med` written as `Medium`. Security is Low if any CRITICAL
+or HIGH security finding stands. The overall rating is the lowest of the
+five. The factory console draws them as a five-part bar.
 
 ## Rules
 
@@ -66,6 +78,13 @@ Blocking: 1
 
 - [HIGH] [security] OTP compared with ==: app/otp.py:42. Failure: timing differences leak the code. Fix: use hmac.compare_digest.
 - [LOW] [code] Unused import: app/otp.py:3. Failure: none at runtime. Fix: remove it.
+
+Merge confidence: Low
+Correctness: High. The new limit check runs before the send, as the ticket asks.
+Test evidence: Medium. A test covers the fourth resend; none covers the window reset.
+Regression risk: High. Only the resend endpoint changed.
+Security: Low. The OTP comparison leaks timing (finding above).
+Reversibility: High. One commit, no migration.
 
 ux: not applicable
 ```

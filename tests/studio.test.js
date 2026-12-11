@@ -188,6 +188,53 @@ function startConsole(cwd, env) {
     assert.deepStrictEqual(fs.readdirSync(path.join(home, 'runs')), []);
   });
 
+  // The page's log readers are plain functions: run them without a browser.
+  const html = fs.readFileSync(path.join(root, 'local/studio.html'), 'utf8');
+  const page = require('vm').runInNewContext(html.slice(html.indexOf("'use strict';"), html.indexOf('// ---------- state ----------')) +
+    '; ({ analyze, timeline, chunks, confidence })', { Date });
+  const plain = (x) => JSON.parse(JSON.stringify(x)); // arrays from the sandbox have another prototype
+  const log = [
+    'factory: fix-defect 12: fix (plan -> code -> review -> docs) with claude; code on github',
+    'factory: plan phase on opus', 'Plan written', 'factory: usage plan: 1,000 in, 20 out, $0.0100, 3 turns, 40s',
+    'factory: plan approved',
+    'factory: code phase on sonnet', 'a', 'b', 'c', 'd', 'factory: usage code: 2,000 in, 30 out, $0.0200, 5 turns, 90s',
+    'factory: review phase on opus', 'factory: usage review: 500 in, 10 out, $0.0050',
+    'factory: review: 1 blocking', '  | Blocking: 1', '  | ', '  | - [HIGH] [code] Off by one: a.js:3. Failure: x. Fix: y.',
+    '  | Merge confidence: Medium', '  | Correctness: High. Matches the ticket.', '  | Test evidence: Med. One case untested.',
+    'factory: fixing review findings (round 1 of 2)',
+    'factory: code phase on sonnet', 'factory: usage code: 100 in, 5 out, $0.0010, 1 turn, 10s',
+    "factory: rerunning 'npm test' on a clean worktree", 'ok', 'factory: tests: pass',
+    'agent-factory: pull request https://x/pull/1',
+    'factory: usage total: 3,600 in, 65 out, $0.0360, 9 turns, 140s',
+  ].join('\n');
+
+  await test('page: cost, tokens and turns per step from the usage lines; older lines without turns still read', () => {
+    const a = page.analyze({ log, exit: 0 });
+    assert.strictEqual(a.tokens, 3665);
+    assert.strictEqual(a.stages.find((s) => s.key === 'plan').foot, '3 turns · $0.010 · 40s');
+    assert.strictEqual(a.stages.find((s) => s.key === 'code').foot, '6 turns · $0.021 · 1m 40s');
+    assert.strictEqual(a.stages.find((s) => s.key === 'review').foot, '$0.005');
+  });
+
+  await test('page: merge confidence read from the review, Med as Medium; none when the review has no block', () => {
+    const c = page.analyze({ log, exit: 0 }).conf;
+    assert.strictEqual(c.overall, 'Medium');
+    assert.deepStrictEqual(plain(c.checks.map((x) => [x.name, x.rating, x.why])),[['Correctness', 'High', 'Matches the ticket.'], ['Test evidence', 'Medium', 'One case untested.']]);
+    assert.strictEqual(page.confidence('Blocking: 0\n\nNo findings.'), null);
+    assert.strictEqual(page.confidence('Security: Low. x').overall, 'Low', 'overall falls back to the worst check');
+  });
+
+  await test('page: timeline groups the log by stage, counts agent runs, folds long agent output', () => {
+    const g = plain(page.timeline(log));
+    assert.deepStrictEqual(g.map((x) => x.key), ['setup', 'plan', 'code', 'review', 'tests', 'finish']);
+    const code = g.find((x) => x.key === 'code');
+    assert.deepStrictEqual([code.runs, code.turns, code.secs], [2, 6, 100]);
+    assert.ok(!g.some((x) => x.lines.some((l) => /factory: usage/.test(l))), 'usage lines become the summary, not log rows');
+    const c = plain(page.chunks(code.lines));
+    assert.deepStrictEqual(c[1].fold, ['a', 'b', 'c', 'd']);
+    assert.deepStrictEqual(plain(page.chunks(['factory: x', 'one', 'two']).map((x) => x.text)),['factory: x', 'one', 'two'], 'three lines or fewer stay open');
+  });
+
   await new Promise((res) => { p.on('exit', res); p.kill(); });
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   console.log(fails ? `${fails} failed` : 'all passed');
