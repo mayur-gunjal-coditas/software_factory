@@ -238,7 +238,7 @@ phase() { # name, model, [extra instructions]
   case " $phases " in *" $1 "*) ;; *) return 0 ;; esac
   local s="$skill" run="Run only the $1 phase. ${3:-}"
   [ "$1" = review ] && s=review  # the review is its own skill, run by a fresh agent session
-  local prompt="Read .factory/kit/plugins/agent-factory/skills/$s/SKILL.md and follow it exactly. The ticket text is in .factory/issue.md. Agent files (merge-reviewer, security-reviewer, ux-reviewer) are in .factory/kit/plugins/agent-factory/agents/: when a step names one, read it and do that review yourself. $run"
+  local prompt="Read .factory/kit/plugins/agent-factory/skills/$s/SKILL.md and follow it exactly. The ticket text is in .factory/issue.md. Agent files (merge-reviewer, security-reviewer, ux-reviewer) are in .factory/kit/plugins/agent-factory/agents/: when a step names one, read it and do that review yourself. Never report a result you did not see in command output. $run"
   echo "factory: $1 phase on ${2:-default model}"
   # No GitHub token in the agent's environment; it hands off through .factory/ files as in Actions.
   case "$AGENT" in

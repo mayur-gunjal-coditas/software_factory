@@ -48,6 +48,12 @@ security, ux. With nothing to report, write `Blocking: 0` and `No findings.`
 
 ## Rules
 
+- Report only what you read in this session: open every file you cite,
+  and drop a finding whose quoted line is not in the file.
+- Never report a problem in code the diff did not change, except a CRITICAL
+  security hole.
+- Write `.factory/findings.md` exactly in the format above, with the
+  `Blocking:` count matching the CRITICAL and HIGH lines.
 - Change no file except `.factory/findings.md`. Do not run formatters or
   fix anything: the builder does that.
 - A finding the builder was asked to fix and did not is listed again in the

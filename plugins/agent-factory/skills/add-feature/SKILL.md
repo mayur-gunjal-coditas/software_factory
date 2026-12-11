@@ -15,6 +15,37 @@ issue. A person approves it, possibly after editing it, by adding the label
 `factory:plan-approved`. The second run builds exactly that plan, and its
 acceptance tests are the proof.
 
+## Ground rules
+
+These apply in every phase. Smaller models break them most often, and the
+factory checks the results, so a broken rule ends in a failed run.
+
+1. **Only what you saw.** Call a test, command or check passed or failed only
+   if you ran it in this session, after your last change, and read its
+   output. In `evidence.md`, give the exact command and the last lines of
+   its output.
+2. **Open before you name.** Name a file, function, line, setting or test
+   only after opening it. If something the ticket or plan names does not
+   exist, say so; never invent it.
+3. **The project's versions.** Before calling a library function you have
+   not seen used in this repo, find the version the repo pins
+   (`requirements*.txt`, `pyproject.toml`, `package.json` or the lock file)
+   and confirm the function exists in that version: in the installed package
+   (`.venv`, `node_modules`) or in code that already calls it. Never upgrade
+   a package, and never add one the plan does not name.
+4. **Not sure? Say so.** In the plan, ask under Open questions and state
+   your assumption. In the code phase, record a [ruling](#rulings). Never
+   guess silently.
+5. **Exact formats.** Write each `.factory/` file with the headings shown
+   here, word for word, and nothing the template does not ask for.
+6. **Small steps.** Change one thing, re-read the lines you changed, run the
+   tests that cover them, then go on.
+7. **Check before you end.** Confirm each file your phase must write exists
+   and is not empty.
+
+Rule 3 and the Test cases checklist are adapted from addyosmani/agent-skills
+(MIT, see NOTICE).
+
 ## When to Use
 
 - The workflow prompt gives you an issue labelled `factory:feature`.
@@ -53,15 +84,33 @@ it first.
 
 ```markdown
 ### Test cases
-1. <input or state> -> <expected result>   (test file: <path>)
-<the main case, then edge cases: empty and boundary values, invalid input,
-failure paths; for security-relevant code, the attack cases>
+1. <input or state> -> <exact expected result>   (test file: <path>)
+2. ...
 
 ### Open questions
 1. <a question a human can answer in a sentence, with the assumption the plan
    makes until then>
 <or "None">
 ```
+
+Under Test cases, cover each kind below for the code the plan changes, one
+or more lines each, or write `<kind>: not applicable, <why>`:
+
+- **main case:** the normal input and its exact result;
+- **empty:** empty string, list or body, a missing field, null;
+- **boundary:** 0, 1, the limit, one past the limit;
+- **invalid input:** wrong type or format, out of range;
+- **dependency fails:** a timeout, an error response or an exception from a
+  service the code calls;
+- **repeat:** the same call twice, or two at once, when the code keeps state
+  (counters, rate limits, one-time codes, caches);
+- **security:** for authentication, input handling or data access, the
+  attack cases.
+
+Each test checks one behaviour through the code's public interface and
+asserts the exact value, not just "no error". Mock only at the system's
+edges (network, database, clock, third-party SDKs), never the code under
+test.
 
 When something in the ticket is unclear, do not stop: write your best plan,
 state what you assumed, and ask under Open questions. If `.factory/issue.md`
@@ -115,11 +164,6 @@ the next run sees only it and the issue, so be complete and concrete:
 ### Feature
 <one sentence>
 
-### Acceptance tests
-1. <given input or state> -> <expected result>   (test file: <path>)
-2. ...
-<Include at least one edge case or error case.>
-
 ### Changes
 - <path>: <what changes>
 - ...
@@ -127,10 +171,17 @@ the next run sees only it and the issue, so be complete and concrete:
 ### Not included
 <what a reader might expect but this plan leaves out, or "Nothing">
 
+### Test cases
+1. <given input or state> -> <exact expected result>   (test file: <path>)
+2. ...
+
 ### Open questions
 1. <a question for the approver, with the choice the plan makes until then>
 <or "None">
 ```
+
+Every kind in the Test cases checklist above gets a line. These test cases
+are the acceptance tests.
 
 Keep it short: a reviewer should read it in two minutes.
 
@@ -138,7 +189,7 @@ Keep it short: a reviewer should read it in two minutes.
 
 - Start from `.factory/plan.md`. If it was edited after it was posted, the
   edits are the approver's decisions: follow them.
-- Write one test per acceptance test in the plan, next to the existing tests
+- Write one test per test case in the plan, next to the existing tests
   for that code and in the same style. Assert the exact expected results the
   plan names.
 - Run them and confirm each **fails because the feature is missing**, not

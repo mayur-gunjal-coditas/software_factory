@@ -14,6 +14,37 @@ A refactor changes structure, never behaviour. The proof is the repo's
 The workflow enforces this: if you modify or delete an existing test file, no
 pull request is opened.
 
+## Ground rules
+
+These apply in every phase. Smaller models break them most often, and the
+factory checks the results, so a broken rule ends in a failed run.
+
+1. **Only what you saw.** Call a test, command or check passed or failed only
+   if you ran it in this session, after your last change, and read its
+   output. In `evidence.md`, give the exact command and the last lines of
+   its output.
+2. **Open before you name.** Name a file, function, line, setting or test
+   only after opening it. If something the ticket or plan names does not
+   exist, say so; never invent it.
+3. **The project's versions.** Before calling a library function you have
+   not seen used in this repo, find the version the repo pins
+   (`requirements*.txt`, `pyproject.toml`, `package.json` or the lock file)
+   and confirm the function exists in that version: in the installed package
+   (`.venv`, `node_modules`) or in code that already calls it. Never upgrade
+   a package, and never add one the plan does not name.
+4. **Not sure? Say so.** In the plan, ask under Open questions and state
+   your assumption. In the code phase, record a [ruling](#rulings). Never
+   guess silently.
+5. **Exact formats.** Write each `.factory/` file with the headings shown
+   here, word for word, and nothing the template does not ask for.
+6. **Small steps.** Change one thing, re-read the lines you changed, run the
+   tests that cover them, then go on.
+7. **Check before you end.** Confirm each file your phase must write exists
+   and is not empty.
+
+Rule 3 is adapted from addyosmani/agent-skills
+(MIT, see NOTICE).
+
 ## When to Use
 
 - The workflow prompt gives you an issue labelled `factory:refactor`.
@@ -53,9 +84,9 @@ With no phase named, run all steps in one go.
 
 ```markdown
 ### Test cases
-1. <input or state> -> <expected result>   (test file: <path>)
-<the main case, then edge cases: empty and boundary values, invalid input,
-failure paths; for security-relevant code, the attack cases>
+1. <existing test: path and name> -> <what it asserts>
+2. ...
+<every existing test that exercises the code you will change>
 
 ### Open questions
 1. <a question a human can answer in a sentence, with the assumption the plan
@@ -66,8 +97,9 @@ failure paths; for security-relevant code, the attack cases>
 When something in the ticket is unclear, do not stop: write your best plan,
 state what you assumed, and ask under Open questions. If `.factory/issue.md`
 ends with `## Answers` sections, the human answered your questions: follow
-them and rewrite the plan. In the code phase, write the plan's test cases
-first, including every edge case, and see them fail before the code exists.
+them and rewrite the plan. In the code phase, the plan's test cases stay
+unchanged: they must pass before your first change and after every step.
+List an existing test only after opening it and finding the assertion.
 
 ### 1. Intake
 
