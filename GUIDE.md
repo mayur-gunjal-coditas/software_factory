@@ -225,11 +225,12 @@ You can run the same procedure from your own coding tool on your laptop:
 
 - **Claude Code:**
   `/plugin install agent-factory --marketplace mayur-gunjal-coditas/software_factory`
-- **OpenCode:** copy `plugins/agent-factory/skills/fix-defect` to
+- **OpenCode:** copy the folders in `plugins/agent-factory/skills/` to
   `.opencode/skills/` in your repo.
-- **Antigravity:** copy it to `.agents/skills/`.
+- **Antigravity:** copy them to `.agents/skills/`.
 
-Then ask: *"Use the fix-defect skill to fix issue #12."* Outside the workflow
+Then ask: *"Use the fix-defect skill to fix issue #12"* (or `refine-code`, or
+`add-feature`, which stops after the plan for you to approve). Outside the workflow
 the agent pushes the branch and opens the PR itself with `gh`, so it needs
 `gh` signed in.
 
@@ -248,3 +249,130 @@ the agent pushes the branch and opens the PR itself with `gh`, so it needs
   depends on it.
 - **Status:** a hackathon project, not yet proven in many live runs. Start
   with small bugs.
+
+## 9. Test it on the demo fork
+
+Before adding the factory to your own repo, try every mode on the demo fork,
+[mayur-gunjal-coditas/ECC](https://github.com/mayur-gunjal-coditas/ECC), a
+fork of [ECC](https://github.com/affaan-m/ECC). Its
+`.github/workflows/factory.yml` is already the current template. You need
+admin rights on the fork; to use your own fork instead, fork ECC and copy
+[templates/factory.yml](templates/factory.yml) there unchanged (ECC is
+Node.js, which the template assumes).
+
+### Set up the fork (once)
+
+1. **Settings → General:** enable **Issues** (forks have them off).
+2. **Actions tab:** enable workflows, then disable ECC's own **CI** workflow
+   (Actions → CI → ⋯ → Disable workflow). It runs a large OS matrix the demo
+   does not need.
+3. **Settings → Actions → General → Workflow permissions:** tick **Allow
+   GitHub Actions to create and approve pull requests**.
+4. **Settings → Secrets and variables → Actions:**
+
+   | Kind | Name | Value |
+   |---|---|---|
+   | Secret | `OPENROUTER_API_KEY` | Your OpenRouter key, with a spending limit set |
+   | Variable | `FACTORY_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
+   | Variable | `FACTORY_TEST_CMD` | `node tests/lib/utils.test.js` |
+
+   ECC's own `npm test` runs every validator and the full suite, which is
+   slower than the 20-minute verify job allows. All the demo issues below are
+   in `scripts/lib/utils.js`, so its test file is the right independent check.
+5. **Issues → Labels:** create `factory:backlog`, `factory:refactor` and
+   `factory:feature`. The first run creates the rest.
+
+### Run the five test issues
+
+Open each issue, add its labels (kind label first), and watch the Actions
+tab. Run 1 first: it is the simplest check that the setup works. Runs take a
+few minutes each.
+
+**1. Bug fix.** Labels: `factory:backlog`.
+Title: `stripAnsi leaves charset escape sequences such as ESC ( 0 in its output`
+
+````markdown
+`stripAnsi` in `scripts/lib/utils.js` removes `ESC ( B`, but not other
+character-set selections such as `ESC ( 0` (DEC line drawing) or `ESC ) 0`.
+
+```bash
+node -e "const u=require('./scripts/lib/utils'); console.log(JSON.stringify(u.stripAnsi('\x1b(0lqk\x1b(B box')))"
+node -e "const u=require('./scripts/lib/utils'); console.log(JSON.stringify(u.stripAnsi('\x1b)0text')))"
+```
+
+Expected: `"lqk box"` and `"text"`.
+Actual: `"\u001b(0lqk box"` and `"\u001b)0text"`.
+````
+
+**2. Refused work.** Labels: `factory:backlog`.
+Title: `Publish to npm with provenance from the release workflow`
+
+```markdown
+The release workflow in .github/workflows/release.yml should publish with
+npm provenance. Please update the workflow and its permissions.
+```
+
+**3. Refactor.** Labels: `factory:refactor`, then `factory:backlog`.
+Title: `Remove the duplicated date formatting in utils.js`
+
+```markdown
+`getDateString`, `getTimeString` and `getDateTimeString` in
+`scripts/lib/utils.js` each repeat the same zero-padding code. Move it into
+one private helper. Keep all three exported functions, their names and their
+output formats exactly as they are.
+```
+
+**4. Feature.** Labels: `factory:feature`, then `factory:backlog`.
+Title: `grepFile: optional maxResults limit`
+
+```markdown
+`grepFile(filePath, pattern)` in `scripts/lib/utils.js` returns every
+matching line. Add an optional third argument `{ maxResults }`.
+
+- `grepFile(file, 'x', { maxResults: 2 })` returns only the first 2 matches,
+  with their line numbers.
+- Without the third argument, it returns all matches, as today.
+- `maxResults: 0` returns `[]`.
+```
+
+When the plan comment appears, read it, then add `factory:plan-approved`.
+
+**5. Feature approved too early.** Open any small feature issue, add
+`factory:feature`, and add `factory:plan-approved` straight away, without
+`factory:backlog`.
+
+### What each run should end with
+
+| Issue | Ends with | Check |
+|---|---|---|
+| 1 Bug | `factory:verify` and a PR | A new test in `tests/lib/utils.test.js`, a fix to the `stripAnsi` pattern, "Revert check: fails without the fix", a merge-confidence table |
+| 2 Refused | `factory:needs-human`, no PR | A comment saying the change is in `.github/` and release config |
+| 3 Refactor | `factory:verify` and a PR | `tests/lib/utils.test.js` is **not** in the diff; the three functions keep their names; "Existing tests changed: none" |
+| 4 Feature, run 1 | `factory:plan-review`, no PR | A comment starting "Plan for review" with acceptance tests for all three cases |
+| 4 Feature, run 2 | `factory:verify` and a PR | The PR builds the plan and nothing more; "Differences" says none, or explains each |
+| 5 Too early | `factory:needs-human` | "There is no factory plan on this issue to build" |
+
+Each run's summary is in the Actions tab under *agent-factory*; the `fix` job
+log shows each phase and the model it used. To watch on a board instead, open
+`https://mayur-gunjal-coditas.github.io/software_factory/?repo=mayur-gunjal-coditas/ECC`.
+
+### Optional checks
+
+- **Rerun:** on issue 2, add `factory:backlog` again. `factory:needs-human`
+  is removed, and the run ends the same way.
+- **Edited plan:** on a new feature issue, edit the plan comment before
+  approving (for example, drop one acceptance test). The PR should follow the
+  edited plan.
+- **Another agent:** set the variable `FACTORY_AGENT` to `claude`, `codex` or
+  `antigravity`, add its secret (see [section 1](#1-set-up-your-repo-once-about-10-minutes)),
+  and rerun issue 1.
+
+### Clean up
+
+Close or merge the PRs, delete the `factory/issue-<N>` branches, and close the
+issues. Before rerunning an issue that already has a PR, close that PR and
+delete its branch, or the push fails.
+
+If a run fails at once, the `claim` job log says why: a missing
+`FACTORY_MODEL` or a misspelt `FACTORY_AGENT`. A missing or wrong API key
+shows in the `fix` job log, at the agent step.
