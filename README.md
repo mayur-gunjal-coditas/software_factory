@@ -52,8 +52,8 @@ Labels move `factory:backlog` → `factory:in-progress` → `factory:verify`
 
 1. **Intake:** you add the label `factory:backlog` to an issue. Only people
    who can label issues can start a run.
-2. **Claim:** the workflow moves the issue to `factory:in-progress` and saves
-   its text to `.factory/issue.md`.
+2. **Claim:** the workflow moves the issue to `factory:in-progress`. The agent
+   job then saves the issue text to `.factory/issue.md`.
 3. **Fix:** the agent follows the [fix-defect skill](plugins/agent-factory/skills/fix-defect/SKILL.md).
    It names the root cause before changing code, reproduces the bug as a
    failing test, fixes it, and proves the test catches the bug by stashing the
@@ -81,8 +81,17 @@ way, and none of them gets a GitHub token.
 ## Set up in your repo
 
 1. Copy [templates/factory.yml](templates/factory.yml) to
-   `.github/workflows/factory.yml`, and change its setup and install steps to
-   match your stack. It is one workflow for every agent.
+   `.github/workflows/factory.yml`. It is one workflow for every agent. Change
+   its `setup-node` and `npm ci` steps to match your stack **in both the `fix`
+   and `verify` jobs**: `verify` rebuilds your project on a clean machine
+   rather than trusting the agent's. For Python, for example:
+
+   ```yaml
+   - uses: actions/setup-python@v5
+     with: { python-version: '3.12' }
+   - run: pip install -r requirements.txt
+   ```
+
 2. Choose the agent with repository variables (Settings → Secrets and
    variables → Actions → **Variables**), and add its secret:
 
@@ -97,12 +106,28 @@ way, and none of them gets a GitHub token.
    `ubuntu-latest`), for example `self-hosted` for your own GPU machine.
    `FACTORY_TEST_CMD` is the test command the workflow reruns itself after the
    agent (default `npm test`).
-3. Protect your default branch so only reviewed PRs can be merged.
-4. Make sure your `CLAUDE.md` or `AGENTS.md` lists your test and lint
+3. Let the workflow open PRs: Settings → Actions → General → Workflow
+   permissions → tick **Allow GitHub Actions to create and approve pull
+   requests**. Without it the `publish` job fails. In an organization, an
+   owner may have to allow this first in the organization's settings.
+4. Protect your default branch so only reviewed PRs can be merged.
+5. Make sure your `CLAUDE.md` or `AGENTS.md` lists your test and lint
    commands. The agent reads them.
 
-Then label an issue `factory:backlog`. To switch agents later, change the
-variables; the workflow file stays the same.
+Then label an issue `factory:backlog`. The workflow creates the other
+`factory:*` labels itself. To switch agents later, change the variables; the
+workflow file stays the same.
+
+Two things to know:
+
+- GitHub does not start other workflows for a PR opened with the built-in
+  `GITHUB_TOKEN`, so your usual CI does not run on factory PRs by itself. The
+  `verify` job has already rerun `FACTORY_TEST_CMD` on a fresh machine; to run
+  your full CI too, close and reopen the PR, or push to its branch.
+- The workflow fetches the skill and scripts from this repository without a
+  token, so it must stay public. If you fork it to make changes, keep your fork
+  public and point the four `repository: mayur-gunjal-coditas/software_factory`
+  lines in the workflow at it.
 
 ### Different models per phase
 
