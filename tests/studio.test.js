@@ -150,6 +150,15 @@ function startConsole(cwd, env) {
     assert.match((await get('/api/runs/' + runId)).log, /factory: /);
   });
 
+  await test('remove finished runs: needs the page header; gone from the list and from disk', async () => {
+    assert.strictEqual((await fetch(`http://127.0.0.1:${port}/api/clear-runs`, { method: 'POST' })).status, 403);
+    const r = await post(port, '/api/clear-runs', {});
+    assert.strictEqual(r.status, 200);
+    assert.ok(r.body.removed >= 3, 'removed ' + r.body.removed);
+    assert.strictEqual((await get('/api/state')).runs.length, 0);
+    assert.deepStrictEqual(fs.readdirSync(path.join(home, 'runs')), []);
+  });
+
   await new Promise((res) => { p.on('exit', res); p.kill(); });
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   console.log(fails ? `${fails} failed` : 'all passed');

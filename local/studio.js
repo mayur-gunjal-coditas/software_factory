@@ -162,6 +162,14 @@ async function post(req, res, route) {
     const root = addProject(dir);
     return root ? json(res, 200, { message: 'Added.', path: root }) : json(res, 400, { message: 'That folder is not inside a git repository.' });
   }
+  if (route === 'clear-runs') { // finished runs only; a run still going is kept
+    let n = 0;
+    for (const id of [...runs.keys()]) {
+      if (live.has(id)) continue;
+      runs.delete(id); fs.rmSync(path.join(RUNS, id + '.json'), { force: true }); n++;
+    }
+    return json(res, 200, { message: `Removed ${n} run(s).`, removed: n });
+  }
   if (route === 'answer' || route === 'stop') {
     const r = runs.get(String(b.run));
     if (!r) return json(res, 404, { message: 'No such run.' });
@@ -225,7 +233,7 @@ function tickets(res, project) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://local');
-  const m = /^\/api\/(setup|run|answer|stop|projects)$/.exec(url.pathname);
+  const m = /^\/api\/(setup|run|answer|stop|projects|clear-runs)$/.exec(url.pathname);
   if (req.method === 'POST' && m) return post(req, res, m[1]);
   if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Not allowed');
   if (url.pathname === '/api/state') {

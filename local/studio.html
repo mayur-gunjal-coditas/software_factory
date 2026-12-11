@@ -393,7 +393,16 @@ function newRequest() {
       h('p', { class: 'sub' }, 'Planner (plan, test cases with edge cases, open questions) → you approve, or answer the questions and get a revised plan → Builder (the planned tests first, then code) → three reviewers (code, security, UX) in a fresh session; blocking findings go back to the builder, at most twice → your tests rerun on a clean checkout → a pull request.'))];
 }
 
-function runsView() { return [topbar('Runs'), h('div', { class: 'card' }, runsTable(S.runs, true))]; }
+function runsView() {
+  const done = S.runs.filter((r) => !r.running).length;
+  const clear = async () => {
+    if (!confirm(`Remove ${done} finished run(s) and their logs? Runs still going are kept. This cannot be undone.`)) return;
+    try { toast((await api('/api/clear-runs', {})).message); route(); } catch (e) { toast(e.message); }
+  };
+  return [topbar('Runs'), h('div', { class: 'card' },
+    done ? h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: clear }, 'Remove finished runs')) : null,
+    runsTable(S.runs, true))];
+}
 
 function runView(id) {
   const box = h('div', {}, h('p', { class: 'sub' }, 'Loading…'));

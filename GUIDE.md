@@ -43,6 +43,8 @@ it). The repo you started it in is your first project; add more under
   stages, the review findings, tokens and cost, and the full log, with the
   next step as a button: approve the plan, answer its open questions, reject
   it, open the PR, or stop the run.
+  **Remove finished runs** deletes the finished runs and their logs; a run
+  still going is kept.
 
 Keep the terminal open while the console is in use; Ctrl+C stops it.
 
