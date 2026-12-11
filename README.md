@@ -379,8 +379,9 @@ the workflow, the skill pushes and opens the PR itself with `gh`.
 ## Demo
 
 [demo/ecc](demo/ecc/README.md) runs the factory on a fork of
-[ECC](https://github.com/affaan-m/ECC): one real bug it fixes, and one change
-it should refuse.
+[ECC](https://github.com/affaan-m/ECC) with one issue per mode: a real bug it
+fixes, a change it should refuse, a refactor, and a small feature built from
+an approved plan.
 
 ## What's inside
 

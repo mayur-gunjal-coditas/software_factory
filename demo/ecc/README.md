@@ -1,7 +1,9 @@
 # Demo: agent-factory on a fork of ECC
 
-Two issues show both outcomes: one the factory fixes, and one it correctly
-refuses and hands to a human.
+Four issues show every mode: a bug it fixes, a change it correctly refuses
+and hands to a human, a refactor, and a small feature built from a plan a
+human approves. All four are in `scripts/lib/utils.js` or `.github/`, and
+none conflicts with another, so the PRs can be merged in any order.
 
 ## Set up the fork (once)
 
