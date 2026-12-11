@@ -10,6 +10,9 @@
 # answer its questions and get a revised plan, before any code is written. The plan stays here.
 # --plan FILE (.md, .txt or .docx; or FACTORY_PLAN_FILE) is your own plan: the planner and the
 # approval are skipped and the build starts from it. With no <work>, the plan file is the ticket too.
+# --from code|review|docs|tests (or FACTORY_FROM) retries a run that stopped: the work saved after
+# each step of the last run for this ticket is laid on the latest default branch, and only that
+# step and the ones after it run again. The saved work is in .git/factory-retry/, deleted once a PR opens.
 # The code host (GitHub, Azure Repos, Bitbucket) is read from the `origin` remote.
 # Config: FACTORY_* variables, from the environment, .agent-factory.env in the repo (made by
 # `factory init`) and ~/.agent-factory/credentials. See GUIDE.md.
@@ -21,8 +24,16 @@ set -euo pipefail
 kit=$(cd "$(dirname "$0")/.." && pwd)
 die() { echo "factory: $*" >&2; exit 1; }
 abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
-plan_file="${FACTORY_PLAN_FILE:-}"
-if [ "${1:-}" = --plan ]; then plan_file="${2:-}"; shift 2 || shift; fi
+plan_file="${FACTORY_PLAN_FILE:-}"; from="${FACTORY_FROM:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --plan) plan_file="${2:-}"; shift 2 || shift ;;
+    --from) from="${2:-}"; shift 2 || shift ;;
+    *) break ;;
+  esac
+done
+case "$from" in ''|code|review|docs|tests) ;; *) die "--from must be code, review, docs or tests" ;; esac
+[ -z "$from" ] || [ -z "$plan_file" ] || die "use --plan or --from, not both"
 if [ -n "$plan_file" ]; then
   [ -f "$plan_file" ] || die "plan file not found: $plan_file"
   [ -s "$plan_file" ] || die "the plan file is empty: $plan_file"
@@ -122,6 +133,7 @@ cleanup() {
   for t in ${trees[@]+"${trees[@]}"}; do git worktree remove --force "$t" 2> /dev/null || true; done
   if [ -n "$branch" ]; then git branch -D "$branch" > /dev/null 2>&1 || true; fi  # pushed already, or never made
   if [ -s "$work/usage.jsonl" ]; then node "$kit/scripts/lib/usage.js" total "$work/usage.jsonl" || true; fi
+  if [ -n "${ck:-}" ] && [ -s "$ck/done" ]; then echo "factory: kept for retry: $(tr '\n' ' ' < "$ck/done" | sed 's/ $//')"; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -176,7 +188,18 @@ phases="plan code review docs"
 if [ -n "$branch" ] && git show-ref --verify --quiet "refs/heads/$branch"; then
   branch_left="$branch"; branch=""; die "a local branch $branch_left exists from an earlier run; delete it first"
 fi
+# Work saved after each step, for --from. Kept in the git folder, never in your files.
+ck="$(cd "$(git rev-parse --git-common-dir)" && pwd)/factory-retry/${branch//\//_}"
+if [ -n "$from" ]; then
+  need=$(case "$from" in code) echo plan ;; review) echo code ;; docs) echo review ;; tests) echo docs ;; esac)
+  grep -qx "$need" "$ck/done" 2> /dev/null || die "nothing kept to retry from $from for this ticket: the last run did not finish its $need step. Start a new run."
+  phases=$(case "$from" in code) echo "code review docs" ;; review) echo "review docs" ;; docs) echo docs ;; tests) echo "" ;; esac)
+  sed -i "/^$from$/,\$d" "$ck/done"  # the steps from here on are done again
+else
+  rm -rf "$ck"  # a new run starts clean
+fi
 echo "factory: ${src}${id:+ $id}: $kind (${phases// / -> }) with $AGENT; code on $host"
+[ -z "$from" ] || echo "factory: retry from $from, with the work kept from the last run ($(tr '\n' ' ' < "$ck/done" | sed 's/ $//'))"
 
 case "$report_src" in
   github) bash "$kit/scripts/claim.sh" "$id" ;;
@@ -190,6 +213,21 @@ cp -R "$kit/plugins" .factory/kit/
 exclude=$(git rev-parse --git-path info/exclude); mkdir -p "$(dirname "$exclude")"
 grep -qxF '.factory/' "$exclude" 2> /dev/null || echo '.factory/' >> "$exclude"
 cp "$work/issue.md" .factory/issue.md
+if [ -n "$from" ]; then  # lay the kept work on the latest default branch
+  cp "$ck"/factory/* .factory/; rm -f .factory/stop.md
+  if [ "$from" != code ] && [ -s "$ck/change.patch" ]; then
+    git apply --3way --whitespace=nowarn "$ck/change.patch" > /dev/null 2>&1 || git apply --whitespace=nowarn "$ck/change.patch" ||
+      die "the kept work does not apply to the latest $default any more (the same lines changed there). Start a new run."
+    git reset -q
+  fi
+fi
+checkpoint() { # step: saves the work so far, so a later run can retry from the next step
+  [ ! -s .factory/stop.md ] || return 0
+  mkdir -p "$ck/factory"
+  git add -A; git diff --cached --binary "$base" > "$ck/change.patch"; git reset -q
+  for f in .factory/*.md .factory/*.txt; do [ -f "$f" ] && cp "$f" "$ck/factory/"; done
+  grep -qx "$1" "$ck/done" 2> /dev/null || echo "$1" >> "$ck/done"
+}
 install
 
 # Claude may run git reads, the JS tools, Python test runners and the program of your test command.
@@ -248,7 +286,7 @@ if [ -n "$plan_file" ]; then
   echo "factory: plan given ($(basename "$plan_file")), planner skipped:"; sed 's/^/  | /' .factory/plan.md
 else phase plan "$MODEL_PLAN"; fi
 round=0
-while [ -z "$plan_file" ] && [ ! -s .factory/stop.md ]; do
+while [[ " $phases " == *" plan "* ]] && [ ! -s .factory/stop.md ]; do
   [ -s .factory/plan.md ] || { echo "The agent wrote no plan." > .factory/stop.md; break; }
   echo "factory: plan ready:"; sed 's/^/  | /' .factory/plan.md
   if [ "${FACTORY_YES:-}" = 1 ]; then echo "factory: plan approved (FACTORY_YES)"; break; fi
@@ -263,7 +301,9 @@ while [ -z "$plan_file" ] && [ ! -s .factory/stop.md ]; do
     *) echo "The plan was not approved, so nothing was built." > .factory/stop.md ;;
   esac
 done
+if [[ " $phases " == *" plan "* ]] || [ -n "$plan_file" ]; then checkpoint plan; fi
 phase code "$MODEL_CODE"
+[[ " $phases " != *" code "* ]] || checkpoint code
 # Independent review; CRITICAL or HIGH findings go back to the builder, a bounded number of times.
 if [[ " $phases " == *" review "* ]] && [ ! -s .factory/stop.md ]; then
   max="${FACTORY_MAX_FIX_ROUNDS:-2}"; [[ "$max" =~ ^[0-9]+$ ]] || max=2
@@ -286,11 +326,16 @@ if [[ " $phases " == *" review "* ]] && [ ! -s .factory/stop.md ]; then
     prev="$now"; round=$((round + 1))
     echo "factory: fixing review findings (round $round of $max)"
     phase code "$MODEL_CODE" "Remediation round $round: your earlier changes are already in the working tree, so do not start over. Fix only the blocking findings in .factory/findings.md, rerun the tests, and update .factory/evidence.md."
+    checkpoint code  # keep the fixed code, so a retry reviews it
   done
 fi
+[[ " $phases " != *" review "* ]] || checkpoint review
 phase docs "$MODEL_DOCS"
-if [ -s .factory/findings.md ] && [ -s .factory/pr-body.md ]; then
-  { echo; echo "## Independent review"; echo; cat .factory/findings.md; } >> .factory/pr-body.md
+if [[ " $phases " == *" docs "* ]]; then
+  if [ -s .factory/findings.md ] && [ -s .factory/pr-body.md ]; then
+    { echo; echo "## Independent review"; echo; cat .factory/findings.md; } >> .factory/pr-body.md
+  fi
+  checkpoint docs
 fi
 
 bash "$kit/scripts/package.sh" "$work/out" "$base"
@@ -323,4 +368,5 @@ FACTORY_MODEL="$FACTORY_MODEL" FACTORY_KIND="$kind" FACTORY_SOURCE="$report_src"
   FACTORY_BRANCH="$branch" FACTORY_REF_LINE="$ref_line" FACTORY_TITLE_PREFIX="$prefix" \
   FACTORY_BASE_BRANCH="$default" FACTORY_WORK_ITEM="$work_item" \
   bash "$kit/scripts/finish.sh" "$id"
+if [ -n "$branch" ] && git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null 2>&1; then rm -rf "$ck"; fi  # PR open: nothing to retry
 echo "factory: done."

@@ -48,6 +48,14 @@ it). The repo you started it in is your first project; add more under
 
 Keep the terminal open while the console is in use; Ctrl+C stops it.
 
+**Retry a step instead of starting over.** After each step (plan approved,
+builder, review, docs) the run keeps its work in your repo's `.git` folder.
+If a later step stops, the run page shows **Retry from here** on the
+Builder, Reviewers and Tests cards; in a terminal, `factory run 12 --from
+tests` (or `code`, `review`, `docs`). Only that step and the ones after it
+run again, on the latest default branch, so fixing `main` and retrying the
+tests costs no agent tokens. The kept work is deleted once the PR opens.
+
 **API keys are optional.** With no key (or an empty one), the agent uses its
 own login: for Claude Code, the account you signed in with by running
 `claude`. A saved key wins over that login; **Remove saved key** in Settings

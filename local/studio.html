@@ -195,12 +195,18 @@ function analyze(r) {
 
   // stage cards
   const has = (re) => re.test(log);
+  // Retry: work saved after each step; a retry run starts at one step and keeps the earlier ones.
+  const kept = ((log.match(/^factory: kept for retry: (.*)$/m) || [])[1] || '').split(' ').filter(Boolean);
+  const from = (log.match(/^factory: retry from (\w+)/m) || [])[1];
+  const ORDER = ['plan', 'code', 'review', 'docs', 'tests'];
+  const before = (k) => from && ORDER.includes(k) && ORDER.indexOf(k) < ORDER.indexOf(from);
+  const needs = { code: 'plan', review: 'code', tests: 'docs' }; // a step can be retried once the one before it was kept
   const defs = [
-    { key: 'plan', name: 'Planner', ic: 'P', started: has(/factory: plan phase/), on: phases.includes('plan') },
-    { key: 'code', name: 'Builder', ic: '</>', started: has(/factory: code phase/), on: phases.includes('code') },
-    { key: 'review', name: 'Reviewers', ic: 'R', started: has(/factory: review phase/), on: phases.includes('review') },
-    { key: 'tests', name: 'Tests', ic: 'T', started: has(/factory: rerunning/) || tests === 'pass' || tests === 'fail', on: phases.includes('code') },
-    { key: 'pr', name: 'Pull request', ic: 'PR', started: !!pr || handed && has(/factory: code phase/), on: phases.includes('code') },
+    { key: 'plan', name: 'Planner', ic: 'P', started: has(/factory: plan phase/), on: !!from || phases.includes('plan') },
+    { key: 'code', name: 'Builder', ic: '</>', started: has(/factory: code phase/), on: !!from || phases.includes('code') },
+    { key: 'review', name: 'Reviewers', ic: 'R', started: has(/factory: review phase/), on: !!from || phases.includes('review') },
+    { key: 'tests', name: 'Tests', ic: 'T', started: has(/factory: rerunning/) || tests === 'pass' || tests === 'fail', on: !!from || phases.includes('code') },
+    { key: 'pr', name: 'Pull request', ic: 'PR', started: !!pr || handed && has(/factory: (code phase|tests: fail)/), on: !!from || phases.includes('code') },
   ];
   let last = -1; defs.forEach((d, i) => { if (d.started) last = i; });
   const stages = defs.map((d, i) => {
@@ -209,17 +215,19 @@ function analyze(r) {
     if (d.key === 'pr' && pr) state = 'done';
     if (d.key === 'plan' && r.waiting) state = 'waiting';
     if (d.key === 'plan' && !r.waiting && has(/factory: plan approved/)) state = 'done';
-    const status = { skipped: 'Not needed', queued: 'Queued', active: 'Working', done: 'Done', waiting: 'Needs you', failed: 'Stopped' }[state];
-    const box = {
+    if (before(d.key)) state = 'done';
+    const status = before(d.key) ? 'Kept' : { skipped: 'Not needed', queued: 'Queued', active: 'Working', done: 'Done', waiting: 'Needs you', failed: 'Stopped' }[state];
+    const box = before(d.key) ? 'kept from\nthe last run' : {
       plan: has(/factory: plan given/) ? 'your plan file\nplanner skipped' : r.waiting ? 'plan ready\nwaiting for you' : revisions ? `plan + tests\nrevised ${revisions} time(s)` : 'reads the ticket\nwrites plan + tests',
       code: rounds ? `writes tests + code\nfix rounds: ${rounds}` : 'writes failing tests\nthen the code',
       review: lastReview ? `code · security · UX\n${lastReview[1]} blocking\n${findings.length} finding(s)` : 'code · security · UX\nfresh agent session',
       tests: tests ? `clean checkout\n${tests}` : 'reruns your tests\non a clean checkout',
       pr: pr ? 'PR opened\nhuman merges' : handed ? 'handed back\nwith a reason' : 'opens the PR\nwhen all gates pass',
     }[d.key];
-    return { ...d, state, status, box };
+    const retry = !r.running && needs[d.key] && kept.includes(needs[d.key]) ? d.key : null;
+    return { ...d, state, status, box, retry };
   });
-  return { kind, phases, pr, handed, stopText, plan, questions, findings, usage, cost, rounds, tests, outcome, label, stages, head };
+  return { kind, phases, kept, from, pr, handed, stopText, plan, questions, findings, usage, cost, rounds, tests, outcome, label, stages, head };
 }
 
 // ---------- state ----------
@@ -239,11 +247,12 @@ async function refresh() {
 $('project').onchange = (e) => { draft = {}; P = Number(e.target.value); localStorage.setItem('af-project', P); route(); };
 
 // ---------- views ----------
-function stageCards(a) {
+function stageCards(a, r) {
   return h('div', { class: 'stages' }, a.stages.map((s) => h('div', { class: 'stage ' + s.state },
     h('div', { class: 't' }, h('div', { class: 'ic', 'aria-hidden': 'true' }, s.ic), h('div', {}, h('div', { class: 'n' }, s.name), h('div', { class: 's' }, s.status))),
     h('div', { class: 'bar' }, h('i')),
-    h('div', { class: 'box' }, s.box))));
+    h('div', { class: 'box' }, s.box),
+    s.retry && r && !/factory-plan-/.test(r.work) ? h('button', { class: 'ghost', title: 'Rerun this step and the ones after it, with the work kept from this run', onclick: () => start('/api/run', { project: S.projects.findIndex((p) => p.path === r.project), work: r.work, from: s.retry }) }, 'Retry from here') : null)));
 }
 
 function actions(r, a) {
@@ -268,7 +277,8 @@ function actions(r, a) {
   if (r.running) return box('', h('p', {}, 'The factory is working. This can take several minutes.'), h('button', { class: 'warn', onclick: () => api('/api/stop', { run: r.id }).catch((e) => toast(e.message)) }, 'Stop this run'));
   if (a.pr) return box('ok', h('p', {}, h('b', {}, 'Pull request ready for your review. ')), h('a', { href: a.pr, target: '_blank', rel: 'noopener' }, a.pr));
   if (a.label === 'Rejected') return box('', h('p', {}, 'You rejected the plan, so nothing was built.'));
-  if (a.handed) return box('bad', h('p', {}, h('b', {}, 'Handed back to you, no pull request:')), h('pre', { class: 'out' }, a.stopText));
+  const keptNote = a.kept.length ? h('p', { class: 'sub' }, 'The work so far is kept: use Retry from here on a step below to rerun only that step and the ones after it.') : null;
+  if (a.handed) return box('bad', h('p', {}, h('b', {}, 'Handed back to you, no pull request:')), h('pre', { class: 'out' }, a.stopText), keptNote);
   if (a.outcome === 'failed') {
     const why = ((r.log || r.tail || '').match(/^factory: (?!usage ).*$/gm) || []).pop();
     return box('bad', h('p', {}, h('b', {}, 'The run stopped with an error. ')), why ? h('pre', { class: 'out' }, why.slice(9)) : h('p', {}, 'The last lines of the log say why.'));
@@ -424,7 +434,7 @@ function runView(id) {
       box.replaceChildren(...[
         h('div', { class: 'card' }, h('div', { class: 'runhead' },
           h('div', {}, h('h2', {}, titleOf(r)), h('div', { class: 'sub' }, r.project, ' · started ', ago(r.started), a.kind ? ' · ' + a.kind : '', a.phases.length ? ' · ' + a.phases.join(' → ') : '')),
-          statusPill(a)), actions(r, a), r.type === 'run' ? stageCards(a) : null),
+          statusPill(a)), actions(r, a), r.type === 'run' ? stageCards(a, r) : null),
         findingsCard(a), usageCard(a),
         h('div', { class: 'card' }, h('h2', {}, 'Full log'), log)].filter(Boolean));
       log.scrollTop = log.scrollHeight;

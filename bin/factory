@@ -27,6 +27,8 @@ agent-factory: turns tickets and requirements into tested, reviewed pull request
   factory run spec.md           a requirement document (.md, .txt or .docx)
   factory run "add a --json flag to list"     the same, in your words
   factory run --plan plan.md 12 your own plan (.md, .txt, .docx): skips the planner, builds it
+  factory run 12 --from tests   retry a stopped run from a step (code, review, docs, tests),
+                                reusing the work it kept: only that step and later ones rerun
   factory update                get the latest factory
   factory version
 

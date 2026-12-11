@@ -214,7 +214,10 @@ async function post(req, res, route) {
       fs.writeFileSync(planPath, data);
     }
     if ((!work && !planPath) || work.length > 2000 || work.startsWith('-')) return json(res, 400, { message: 'Say what to work on.' });
-    r = planPath
+    const from = ['code', 'review', 'docs', 'tests'].includes(b.from) ? b.from : '';
+    if (from && planPath) return json(res, 400, { message: 'Retry a step, or upload a plan, not both.' });
+    if (from) r = startRun(project, 'run', `${work} (retry from ${from})`, 'run-local.sh', [work], { FACTORY_FROM: from });
+    else r = planPath
       ? startRun(project, 'run', work || 'Plan: ' + path.basename(planPath), 'run-local.sh', [work || slash(planPath)], { FACTORY_PLAN_FILE: slash(planPath) })
       : startRun(project, 'run', work, 'run-local.sh', [work], {});
     if (!r && planPath) fs.rmSync(path.dirname(planPath), { recursive: true, force: true });

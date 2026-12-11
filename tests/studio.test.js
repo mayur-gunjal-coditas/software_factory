@@ -136,6 +136,16 @@ function startConsole(cwd, env) {
     assert.strictEqual((await post(port, '/api/stop', { run: runId })).status, 409);
   });
 
+  await test('retry: starts the same work from a step; a retry with an uploaded plan is refused', async () => {
+    const data = Buffer.from('plan').toString('base64');
+    assert.strictEqual((await post(port, '/api/run', { project: 0, work: 'x y', from: 'tests', plan: { name: 'p.md', data } })).status, 400);
+    const r = await post(port, '/api/run', { project: 0, work: 'add a limit', from: 'tests' });
+    assert.strictEqual(r.status, 200);
+    const run = await waitRun(r.body.run);
+    assert.strictEqual(run.title, 'add a limit (retry from tests)');
+    assert.strictEqual(run.work, 'add a limit');
+  });
+
   await test('run with an uploaded plan: refuses other file types; the plan is the ticket; temp copy removed after', async () => {
     const data = Buffer.from('### Steps\n1. change it\n').toString('base64');
     assert.strictEqual((await post(port, '/api/run', { project: 0, work: '', plan: { name: 'x.exe', data } })).status, 400);
@@ -162,7 +172,7 @@ function startConsole(cwd, env) {
     assert.strictEqual((await fetch(`http://127.0.0.1:${port}/api/clear-runs`, { method: 'POST' })).status, 403);
     const r = await post(port, '/api/clear-runs', {});
     assert.strictEqual(r.status, 200);
-    assert.ok(r.body.removed >= 3, 'removed ' + r.body.removed);
+    assert.ok(r.body.removed >= 4, 'removed ' + r.body.removed);
     assert.strictEqual((await get('/api/state')).runs.length, 0);
     assert.deepStrictEqual(fs.readdirSync(path.join(home, 'runs')), []);
   });

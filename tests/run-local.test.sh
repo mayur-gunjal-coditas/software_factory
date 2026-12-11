@@ -83,9 +83,27 @@ check "bug -> your checkout untouched, no worktree or local branch left" \
 check "agent never sees GH_TOKEN" '! grep -q "token=dummy" "$AGENT_LOG"'
 
 new_repo
-FACTORY_TEST_CMD='false' bash "$runlocal" 5 > /dev/null 2>&1
-check "tests fail on the clean worktree -> needs-human, nothing pushed" \
-  'grep -q "add-label factory:needs-human" "$GH_LOG" && ! pushed'
+FACTORY_TEST_CMD='false' bash "$runlocal" 5 > "$t/out" 2>&1
+check "tests fail on the clean worktree -> needs-human, nothing pushed, work kept for a retry" \
+  'grep -q "add-label factory:needs-human" "$GH_LOG" && ! pushed && grep -q "factory: kept for retry: plan code review docs" "$t/out"'
+# Someone fixes main meanwhile; the retry reruns only the tests, on the latest main.
+git clone -q "$t/origin.git" "$t/other" && (cd "$t/other" && git config user.email t@t && git config user.name t && git config core.autocrlf false &&
+  echo fixed > main-fix.txt && git add main-fix.txt && git commit -q -m fix && git push -q origin main)
+: > "$AGENT_LOG"; : > "$GH_LOG"
+FACTORY_TEST_CMD='true' bash "$runlocal" --from tests 5 > "$t/out" 2>&1
+check "retry from tests -> no agent run, kept work on the latest main, PR opened, nothing left to retry" \
+  '[ ! -s "$AGENT_LOG" ] && pushed && [ "$(remote show factory/issue-5:app.txt)" = two ] && [ "$(remote show factory/issue-5:main-fix.txt)" = fixed ] &&
+   grep -q "retry from tests" "$t/out" && ! grep -q "kept for retry" "$t/out" && [ ! -d .git/factory-retry/factory_issue-5 ]'
+bash "$runlocal" --from tests 5 > "$t/out" 2>&1 && status=0 || status=$?
+check "retry with nothing kept -> clear error" '[ "$status" != 0 ] && grep -q "nothing kept to retry from tests" "$t/out"'
+
+new_repo
+STUB_REVIEWS="1 1 1" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
+: > "$AGENT_LOG"
+STUB_REVIEWS="0" FACTORY_TEST_CMD=true bash "$runlocal" --from review 5 > "$t/out" 2>&1
+check "review blocked, retry from review -> builder not rerun, plan and code kept, PR opened" \
+  '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "review docs " ] && grep -q "^review.*plan=Plan: change app.txt" "$AGENT_LOG" &&
+   pushed && [ "$(remote show factory/issue-5:app.txt)" = two ]'
 
 new_repo
 STUB_LABELS="factory:refactor" FACTORY_TEST_CMD=true bash "$runlocal" 5 > /dev/null 2>&1
