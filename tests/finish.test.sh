@@ -44,6 +44,12 @@ echo "Issue is too vague." > .factory/stop.md
 bash "$finish" 5 > /dev/null
 check "stop.md -> needs-human with the agent's reason" \
   'grep -q "add-label factory:needs-human" "$GH_LOG" && grep -q "Issue is too vague" .factory/comment.md'
+check "in Actions -> comment links the run log" 'grep -q "Run log: https://github.com/me/repo/actions/runs/7" .factory/comment.md'
+
+new_repo
+echo "Issue is too vague." > .factory/stop.md
+GITHUB_RUN_ID="" bash "$finish" 5 > /dev/null
+check "outside Actions (run-local) -> no run-log link" '! grep -q "Run log" .factory/comment.md'
 
 new_repo
 echo "fix: x" > .factory/pr-title.txt; echo "body" > .factory/pr-body.md

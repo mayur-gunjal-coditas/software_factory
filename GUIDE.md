@@ -221,7 +221,42 @@ either fix the bug yourself or improve the issue and rerun.
 
 ## 7. Without the workflow
 
-You can run the same procedure from your own coding tool on your laptop:
+### The whole factory from your terminal
+
+[scripts/run-local.sh](scripts/run-local.sh) runs the same pipeline as the
+workflow, on your machine: it claims the issue, runs the plan, code and docs
+phases with their own models, reruns your tests on a clean copy, then opens
+the PR or hands the issue back, with the same labels and comments. It needs
+`git`, `gh` (signed in) and the agent's CLI.
+
+```bash
+git clone https://github.com/mayur-gunjal-coditas/software_factory ~/factory-kit
+cd your-repo
+export FACTORY_AGENT=opencode FACTORY_MODEL=openrouter/deepseek/deepseek-v4.1-flash-1017
+export OPENROUTER_API_KEY=...          # your key; never commit it
+export FACTORY_TEST_CMD="npm test"     # the default
+bash ~/factory-kit/scripts/run-local.sh 12
+```
+
+It reads the same variables as the workflow (`FACTORY_AGENT`,
+`FACTORY_MODEL`, `FACTORY_MODEL_BIG`/`_CODE`/`_SMALL`, `FACTORY_TEST_CMD`),
+plus `FACTORY_INSTALL_CMD` for installing dependencies (default
+`npm ci --ignore-scripts` when there is a `package-lock.json`; set it to `""`
+to skip). Kinds work the same way: label the issue `factory:refactor` or
+`factory:feature` first. For a feature, the first run posts the plan; add
+`factory:plan-approved` and run the script again to build it.
+
+Each stage runs in its own temporary git worktree, so your checkout and
+branches are never touched, and files your tests leave behind never reach the
+commit. The worktrees are removed when the script ends.
+
+**It is less isolated than the workflow.** The agent runs on your machine as
+you: it gets no `GH_TOKEN`, but it could reach your files and your `gh` login.
+Use it on issues you or your team wrote, not on text from strangers.
+
+### Just the skill, in your coding tool
+
+You can also run one skill from your own coding tool:
 
 - **Claude Code:**
   `/plugin install agent-factory --marketplace mayur-gunjal-coditas/software_factory`

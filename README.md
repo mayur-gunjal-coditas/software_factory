@@ -348,6 +348,12 @@ with your token kept on a local server, and adds **Approve & merge** and
 
 ## Use it in your coding tool directly
 
+To run the whole pipeline (claim, phases, independent test run, PR) from your
+terminal instead of Actions, use `bash scripts/run-local.sh <issue>` from
+inside your repo; see [GUIDE.md](GUIDE.md#the-whole-factory-from-your-terminal).
+It runs the agent on your own machine, so use it only on issues you trust. Or
+install just the skills:
+
 **Claude Code:**
 
 ```text
@@ -383,6 +389,7 @@ it should refuse.
 | [plugins/agent-factory/skills/](plugins/agent-factory/skills/) | The procedures the agent follows: `fix-defect`, `refine-code`, `add-feature` |
 | [plugins/agent-factory/agents/merge-reviewer.md](plugins/agent-factory/agents/merge-reviewer.md) | The reviewer that scores merge confidence |
 | [scripts/claim.sh](scripts/claim.sh), [scripts/finish.sh](scripts/finish.sh) | The workflow's GitHub steps, shared by every template |
+| [scripts/run-local.sh](scripts/run-local.sh) | The whole pipeline from your terminal, in throwaway worktrees; see [GUIDE.md](GUIDE.md#7-without-the-workflow) |
 | [scripts/package.sh](scripts/package.sh), [scripts/apply.sh](scripts/apply.sh) | Carry the agent's result to a fresh machine as data: a patch and the hand-off text |
 | [templates/factory.yml](templates/factory.yml) | The GitHub Actions workflow, for every agent |
 | [.claude-plugin/](.claude-plugin/marketplace.json) | Claude Code plugin marketplace |

@@ -11,14 +11,15 @@ set -euo pipefail
 issue="$1"
 repo="$GITHUB_REPOSITORY"
 branch="factory/issue-$issue"
-log="${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/${GITHUB_RUN_ID:-unknown}"
+log=""  # run-local.sh has no Actions run to link to
+if [ -n "${GITHUB_RUN_ID:-}" ]; then log="Run log: ${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/$GITHUB_RUN_ID"; fi
 here=$(cd "$(dirname "$0")" && pwd)
 # Read by the dashboard to compare agents. AGENT and FACTORY_MODEL come from the workflow.
 footer="_agent-factory · agent: ${AGENT:-unknown} · model: ${FACTORY_MODEL:-default}_"
 mkdir -p .factory
 
 to_human() {
-  printf '%s\n\nRun log: %s\n\n%s\n' "$1" "$log" "$footer" > .factory/comment.md
+  printf '%s\n\n%s\n\n%s\n' "$1" "$log" "$footer" > .factory/comment.md
   gh issue edit "$issue" -R "$repo" --remove-label factory:in-progress --add-label factory:needs-human
   gh issue comment "$issue" -R "$repo" --body-file .factory/comment.md
   bash "$here/project-sync.sh" "$issue" "Needs human"
