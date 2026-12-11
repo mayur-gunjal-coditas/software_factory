@@ -16,6 +16,10 @@ refuses and hands to a human.
      openrouter.ai.
    - Variable `FACTORY_MODEL` = `openrouter/deepseek/deepseek-v4.1-flash-1017`
      (Settings → Secrets and variables → Actions → **Variables**).
+   - Variable `FACTORY_TEST_CMD` = `node tests/lib/utils.test.js`. ECC's own
+     `npm test` runs every validator and the full suite, slower than the
+     workflow's 20-minute test job allows; every demo issue is in
+     `scripts/lib/utils.js`, so its test file is the right independent check.
 
    To demo another agent instead, set the variable `FACTORY_AGENT` to
    `claude`, `codex` or `antigravity` and add that agent's secret; see the
@@ -23,7 +27,12 @@ refuses and hands to a human.
 5. Copy [templates/factory.yml](../../templates/factory.yml) to
    `.github/workflows/factory.yml` on the fork's `main` branch, unchanged:
    ECC is Node.js, which the template already assumes.
-6. Create the label `factory:backlog` (Issues → Labels → New label).
+6. Let the workflow open PRs: **Settings → Actions → General → Workflow
+   permissions** → tick **Allow GitHub Actions to create and approve pull
+   requests**.
+7. Create the labels `factory:backlog`, `factory:refactor` and
+   `factory:feature` (Issues → Labels → New label). The first run creates
+   the others.
 
 ## Issue 1: a real bug the factory should fix
 
@@ -72,10 +81,69 @@ change is in `.github/` and touches release permissions. It comments with its
 reason, and the issue moves to `factory:needs-human`. Even if the agent got
 this wrong, `scripts/finish.sh` refuses any change under `.github/`.
 
+## Issue 3: a refactor
+
+Add the label `factory:refactor` first, then `factory:backlog`.
+
+**Title:** `Remove the duplicated date formatting in utils.js`
+
+**Body:**
+
+```markdown
+`getDateString`, `getTimeString` and `getDateTimeString` in
+`scripts/lib/utils.js` each repeat the same zero-padding code. Move it into
+one private helper. Keep all three exported functions, their names and their
+output formats exactly as they are.
+```
+
+**Expected outcome:** a PR on `factory/issue-<N>` that adds one helper and
+uses it in the three functions. `tests/lib/utils.test.js` is **not** in the
+diff: a refactor is proven by the existing tests, which already check all
+three output formats, and `scripts/finish.sh` refuses a refactor that
+changes them. The PR body says "Existing tests changed: none". The issue
+moves to `factory:verify`.
+
+## Issue 4: a small feature, with plan approval
+
+Add the label `factory:feature` first, then `factory:backlog`.
+
+**Title:** `grepFile: optional maxResults limit`
+
+**Body:**
+
+```markdown
+`grepFile(filePath, pattern)` in `scripts/lib/utils.js` returns every
+matching line. Add an optional third argument `{ maxResults }`.
+
+- `grepFile(file, 'x', { maxResults: 2 })` returns only the first 2 matches,
+  with their line numbers.
+- Without the third argument, it returns all matches, as today.
+- `maxResults: 0` returns `[]`.
+```
+
+**Expected outcome, in two runs:**
+
+1. No PR yet. A comment headed "Plan for review" lists the acceptance tests
+   for all three cases and the files to change. The issue moves to
+   `factory:plan-review`.
+2. Read the plan, edit the comment if you want a change, then add the label
+   `factory:plan-approved`. The second run writes those tests first, watches
+   them fail, implements the option, and opens a PR. The PR body lists any
+   differences from the plan. The issue moves to `factory:verify`.
+
 ## What to show
 
-1. Label both issues `factory:backlog` and open the **Actions** tab: two runs.
+1. Label all four issues and open the **Actions** tab: four runs.
 2. Issue 1 ends in `factory:verify` with a PR. Walk through the regression
-   test, the fix, and the merge-confidence table.
+   test, the "Revert check" line, the fix, and the merge-confidence table.
 3. Issue 2 ends in `factory:needs-human` with the agent's explanation.
-4. Merge the PR yourself. The factory never merges.
+4. Issue 3's PR changes `utils.js` only; the unchanged test file is the proof.
+5. Issue 4 stops at its plan. Approve it live with `factory:plan-approved`,
+   and show the second run building exactly what was approved.
+6. Merge the PRs yourself. The factory never merges.
+
+## Without Actions
+
+To run the same demo from a terminal, use `scripts/run-local.sh`. Turn the
+fork's workflow off first, so the labels do not also start Actions runs. See
+[GUIDE.md](../../GUIDE.md#or-test-from-your-terminal-with-run-localsh).
