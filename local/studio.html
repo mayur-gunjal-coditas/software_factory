@@ -365,7 +365,18 @@ function actions(r, a) {
       h('label', { for: 'change', class: 'hint' }, 'Change the ticket: taken when the current step ends; the plan is revised (you approve it again) and the build continues from the work so far.'), ta,
       h('div', { class: 'row' }, h('button', { onclick: send }, 'Send change'), stop));
   }
-  if (a.pr) return box('ok', h('p', {}, h('b', {}, 'Pull request ready for your review. ')), h('a', { href: a.pr, target: '_blank', rel: 'noopener' }, a.pr));
+  if (a.pr) {
+    // A person decides the merge: the button starts `factory merge` (GitHub pull requests only).
+    const m = S.runs.filter((x) => x.type === 'merge' && x.work === a.pr);
+    const merged = m.some((x) => x.exit === 0), merging = m.some((x) => x.running);
+    const github = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(a.pr);
+    const mergeBtn = merged ? h('p', {}, h('b', {}, 'Merged into the default branch.'))
+      : merging ? h('p', { class: 'sub' }, 'Merging…')
+      : github ? h('div', { class: 'row' }, h('button', { onclick: () => confirm('Merge this pull request into the default branch?') && start('/api/merge', { run: r.id }) }, 'Merge into main'),
+        h('span', { class: 'hint' }, 'Read the PR first. This squash-merges it on GitHub.'))
+      : h('p', { class: 'sub' }, 'Merge it on the pull request page.');
+    return box('ok', h('p', {}, h('b', {}, merged ? 'Pull request merged. ' : 'Pull request ready for your review. ')), h('a', { href: a.pr, target: '_blank', rel: 'noopener' }, a.pr), mergeBtn);
+  }
   if (a.label === 'Rejected') return box('', h('p', {}, 'You rejected the plan, so nothing was built.'));
   const keptNote = a.kept.length ? h('p', { class: 'sub' }, 'The work so far is kept: use Retry from here on a step below to rerun only that step and the ones after it.') : null;
   if (a.handed) return box('bad', h('p', {}, h('b', {}, 'Handed back to you, no pull request:')), h('pre', { class: 'out' }, a.stopText), keptNote);
@@ -617,6 +628,8 @@ function settingsView() {
   if (tracker === 'jira') fields.push({ k: 'FACTORY_JIRA_URL', label: 'Jira address', ph: 'https://yourcompany.atlassian.net' }, { k: 'FACTORY_JIRA_PROJECT', label: 'Jira project key', ph: 'PROJ' }, { k: 'JIRA_EMAIL', label: 'Jira email', secret: true }, { k: 'JIRA_API_TOKEN', label: 'Jira API token', secret: true });
   if (tracker === 'ado') fields.push({ k: 'FACTORY_ADO_ORG', label: 'Azure DevOps organization' }, { k: 'FACTORY_ADO_PROJECT', label: 'Azure DevOps project' });
   if (tracker === 'ado' || p.host === 'azure') fields.push({ k: 'AZURE_DEVOPS_PAT', label: 'Azure DevOps token', hint: 'Work Items and Code: read & write', secret: true });
+  fields.push({ k: 'FACTORY_HEARTBEAT_URL', label: 'Heartbeat URL', hint: 'optional: each run posts its state here (start, every step, every 30 s, end)', ph: 'https://…' },
+    { k: 'HEARTBEAT_TOKEN', label: 'Heartbeat token', hint: 'optional: sent as Bearer', secret: true });
   if (p.host === 'bitbucket') fields.push({ k: 'BITBUCKET_USER', label: 'Bitbucket login email', secret: true }, { k: 'BITBUCKET_TOKEN', label: 'Bitbucket API token', secret: true });
   const { form, inputs } = settingsForm(fields, 'Settings go to .agent-factory.env in the repo (no secrets; commit it). Keys and tokens stay on this computer in ~/.agent-factory/credentials.', 'Save settings');
   inputs.FACTORY_AGENT.onchange = inputs.FACTORY_TRACKER.onchange = () => route(); // show the fields for the new choice

@@ -10,6 +10,7 @@ kit=$(cd "$(dirname "$self")/.." && pwd)
 case "${1:-help}" in
   init) shift; exec bash "$kit/scripts/init.sh" "$@" ;;
   run) shift; exec bash "$kit/scripts/run-local.sh" "$@" ;;
+  merge) shift; exec bash "$kit/scripts/merge.sh" "$@" ;;
   ui) shift
     b="$BASH"; if command -v cygpath > /dev/null; then b=$(cygpath -w "$BASH"); fi  # Git Bash: Node needs a Windows path
     FACTORY_BASH="$b" exec node "$kit/local/studio.js" "$@" ;;
@@ -29,6 +30,7 @@ agent-factory: turns tickets and requirements into tested, reviewed pull request
   factory run --plan plan.md 12 your own plan (.md, .txt, .docx): skips the planner, builds it
   factory run 12 --from tests   retry a stopped run from a step (code, review, docs, tests),
                                 reusing the work it kept: only that step and later ones rerun
+  factory merge <pr-url>        merge a pull request the factory opened (GitHub), after you read it
   factory update                get the latest factory
   factory version
 

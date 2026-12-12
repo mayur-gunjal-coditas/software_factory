@@ -69,6 +69,34 @@ load "${FACTORY_CREDENTIALS:-$HOME/.agent-factory/credentials}" '^(FACTORY_|[A-Z
 # An empty key is no key: the agent CLI then uses its own login (claude login, codex login, ...).
 for k in ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY OPENROUTER_API_KEY; do [ -n "${!k:-}" ] || unset "$k"; done
 command -v node > /dev/null || die "Node.js 18 or later is needed"
+
+# From here on every line of output has credentials masked, and is added to this repo's log trail.
+run_id="${FACTORY_RUN_ID:-$(date +%Y%m%d%H%M%S)-$$}"
+trail="${FACTORY_HOME:-$HOME/.agent-factory}/logs/$(basename "$root").log"
+exec > >(node "$kit/scripts/lib/mask.js" "$trail" "$run_id") 2>&1
+echo "factory: run $run_id for $ref (log trail: $trail)"
+
+# Heartbeat: if FACTORY_HEARTBEAT_URL is set, the run posts its state there when it starts, at each
+# step, every 30 seconds, and when it ends. A failed post never stops the run.
+hb_state=$(mktemp)
+beat() { # status [step]
+  [ -n "${FACTORY_HEARTBEAT_URL:-}" ] || return 0
+  [ -z "${2:-}" ] || echo "$2" > "$hb_state"
+  HB_STATUS="$1" HB_STEP="$(cat "$hb_state" 2> /dev/null)" HB_RUN="$run_id" HB_TICKET="$ref" HB_PR="${pr_url:-}" HB_EXIT="${rc:-}" \
+    node -e 'const e = process.env, h = { "Content-Type": "application/json" };
+      if (e.HEARTBEAT_TOKEN) h.Authorization = "Bearer " + e.HEARTBEAT_TOKEN;
+      const b = { run: e.HB_RUN, ticket: e.HB_TICKET, repo: e.HB_REPO, step: e.HB_STEP, status: e.HB_STATUS, time: new Date().toISOString() };
+      if (e.HB_PR) b.pr = e.HB_PR; if (e.HB_EXIT) b.exit = Number(e.HB_EXIT);
+      fetch(e.FACTORY_HEARTBEAT_URL, { method: "POST", headers: h, body: JSON.stringify(b), signal: AbortSignal.timeout(5000) }).catch(() => {});' \
+    > /dev/null 2>&1 || true
+}
+export HB_REPO="$(basename "$root")"
+pr_url=""; hb_pid=""
+if [ -n "${FACTORY_HEARTBEAT_URL:-}" ]; then
+  beat started start
+  ( while sleep 30 && kill -0 $$ 2> /dev/null; do beat running; done ) > /dev/null 2>&1 &
+  hb_pid=$!
+fi
 export AGENT="${FACTORY_AGENT:-opencode}"
 MODEL_PLAN="${FACTORY_MODEL_BIG:-${FACTORY_MODEL:-}}"
 MODEL_CODE="${FACTORY_MODEL_CODE:-${FACTORY_MODEL:-}}"
@@ -128,6 +156,7 @@ work=$(mktemp -d)
 trees=()
 branch=""
 cleanup() {
+  rc=$?
   cd "$root"
   # ${trees[@]+...}: bash 3.2 (macOS) treats an empty array as unset under set -u.
   for t in ${trees[@]+"${trees[@]}"}; do git worktree remove --force "$t" 2> /dev/null || true; done
@@ -135,6 +164,8 @@ cleanup() {
   if [ -s "$work/usage.jsonl" ]; then node "$kit/scripts/lib/usage.js" total "$work/usage.jsonl" || true; fi
   if [ -n "${ck:-}" ] && [ -s "$ck/done" ]; then echo "factory: kept for retry: $(tr '\n' ' ' < "$ck/done" | sed 's/ $//')"; fi
   rm -rf "$work"
+  [ -z "$hb_pid" ] || kill "$hb_pid" 2> /dev/null || true
+  beat finished end; rm -f "$hb_state"
 }
 trap cleanup EXIT
 fresh() { # a clean worktree of the base commit; leaves the shell inside it
@@ -240,6 +271,7 @@ phase() { # name, model, [extra instructions]
   [ "$1" = review ] && s=review  # the review is its own skill, run by a fresh agent session
   local prompt="Read .factory/kit/plugins/agent-factory/skills/$s/SKILL.md and follow it exactly. The ticket text is in .factory/issue.md. Agent files (merge-reviewer, security-reviewer, ux-reviewer) are in .factory/kit/plugins/agent-factory/agents/: when a step names one, read it and do that review yourself. Never report a result you did not see in command output. $run"
   echo "factory: $1 phase on ${2:-default model}"
+  beat running "$1"
   # No GitHub token in the agent's environment; it hands off through .factory/ files as in Actions.
   case "$AGENT" in
     opencode) env -u GH_TOKEN -u GITHUB_TOKEN opencode run --model "$2" --agent build --auto "$prompt" ;;
@@ -267,6 +299,7 @@ phase() { # name, model, [extra instructions]
 ask() { # writes $work/answer: approve | reject | answer, then your answers on the next lines
   if [ -n "${FACTORY_APPROVE_FILE:-}" ]; then
     echo "factory: waiting for approval: plan"  # `factory ui` answers through this file
+    beat waiting approval
     until [ -s "$FACTORY_APPROVE_FILE" ]; do sleep 1; done
     cat "$FACTORY_APPROVE_FILE" > "$work/answer"; rm -f "$FACTORY_APPROVE_FILE"
   else
@@ -373,6 +406,7 @@ verdict=skip
 if [ ! -s .factory/stop.md ] && [ -s .factory/pr-title.txt ] && [ -n "$(git status --porcelain)" ]; then
   install
   echo "factory: rerunning '$TEST_CMD' on a clean worktree"
+  beat running tests
   if bash -c "$TEST_CMD" > "$work/test.log" 2>&1; then verdict=pass; else verdict=fail; fi
   tail -n 20 "$work/test.log"
 fi
@@ -395,4 +429,20 @@ FACTORY_MODEL="$FACTORY_MODEL" FACTORY_KIND="$kind" FACTORY_SOURCE="$report_src"
   FACTORY_BASE_BRANCH="$default" FACTORY_WORK_ITEM="$work_item" \
   bash "$kit/scripts/finish.sh" "$id"
 if [ -n "$branch" ] && git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null 2>&1; then rm -rf "$ck"; fi  # PR open: nothing to retry
+# The PR is open: a person decides whether it goes into the default branch. Never merged without a yes.
+pr_url=$(sed -n 's/^Pull request: \(http[^ ]*\)$/\1/p' .factory/comment.md 2> /dev/null | head -n 1)
+if [ -n "$pr_url" ]; then
+  beat pr-open pr
+  if [ -n "${FACTORY_APPROVE_FILE:-}" ]; then
+    echo "factory: merge it into $default with Merge into $default on the run page, or on GitHub"
+  elif [ -z "${FACTORY_YES:-}" ] && printf '\nMerge this pull request into %s now? [y/N]: ' "$default" 2> /dev/null > /dev/tty &&
+    read -r a 2> /dev/null < /dev/tty; then  # no terminal to ask: falls through to the hint below
+    case "$a" in
+      y|Y|yes) bash "$kit/scripts/merge.sh" "$pr_url" || echo "factory: not merged; see above" ;;
+      *) echo "factory: not merged; later: factory merge $pr_url" ;;
+    esac
+  else
+    echo "factory: merge it into $default when you are ready: factory merge $pr_url"
+  fi
+fi
 echo "factory: done."

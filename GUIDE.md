@@ -76,6 +76,27 @@ change sent after the docs step is not used: start a new run with it. In
 Actions, a run uses the issue as it was when the run started. To change one
 there, cancel the run, edit the issue, and add the label again.
 
+**Merging is your call.** Every run ends with a pull request into your
+default branch, never a direct push. Read it, then click **Merge into main**
+on the run page, answer `y` when `factory run` asks, or run `factory merge
+<pr-url>` later. It squash-merges GitHub pull requests through `gh`; on Azure
+Repos and Bitbucket, merge on the pull request's page.
+
+**Log trail.** Every line a run prints is also added to
+`~/.agent-factory/logs/<repo>.log`, with the time and the run id. The file only
+grows: **Remove finished runs** does not touch it.
+
+**Credentials never reach a log.** Before a line is shown, saved or added to
+the trail, the value of every saved key and token is replaced by `***`, as are
+common key shapes (`sk-...`, `ghp_...`, `Bearer ...`).
+
+**Heartbeat (optional).** Set **Heartbeat URL** in Settings (or
+`FACTORY_HEARTBEAT_URL` in `.agent-factory.env`) and each run posts JSON there
+when it starts, at each step, every 30 seconds, when the PR opens, and when it
+ends: `{"run", "ticket", "repo", "step", "status", "time"}`, plus `pr` and
+`exit` when known. A **Heartbeat token** is sent as `Authorization: Bearer`.
+A failed post never stops the run.
+
 **API keys are optional.** With no key (or an empty one), the agent uses its
 own login: for Claude Code, the account you signed in with by running
 `claude`. A saved key wins over that login; **Remove saved key** in Settings

@@ -20,9 +20,10 @@ const RUNS = path.join(HOME, 'runs');
 const PROJECTS = path.join(HOME, 'projects.json');
 const SETTINGS = ['FACTORY_AGENT', 'FACTORY_MODEL', 'FACTORY_TEST_CMD', 'FACTORY_INSTALL_CMD', 'FACTORY_TRACKER',
   'FACTORY_JIRA_URL', 'FACTORY_JIRA_PROJECT', 'FACTORY_ADO_ORG', 'FACTORY_ADO_PROJECT',
-  'FACTORY_MODEL_BIG', 'FACTORY_MODEL_CODE', 'FACTORY_MODEL_REVIEW', 'FACTORY_MODEL_SMALL', 'FACTORY_MAX_FIX_ROUNDS'];
+  'FACTORY_MODEL_BIG', 'FACTORY_MODEL_CODE', 'FACTORY_MODEL_REVIEW', 'FACTORY_MODEL_SMALL', 'FACTORY_MAX_FIX_ROUNDS',
+  'FACTORY_HEARTBEAT_URL'];
 const SECRETS = ['JIRA_EMAIL', 'JIRA_API_TOKEN', 'AZURE_DEVOPS_PAT', 'BITBUCKET_USER', 'BITBUCKET_TOKEN',
-  'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY'];
+  'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'HEARTBEAT_TOKEN'];
 const LOG_MAX = 400000;
 const slash = (p) => p.replace(/\\/g, '/'); // Git Bash on Windows reads C:/x paths, not C:\x
 fs.mkdirSync(RUNS, { recursive: true });
@@ -95,7 +96,7 @@ function startRun(project, type, title, script, args, env) {
   const r = { id, project, type, title, work: args[0] || '', started: new Date().toISOString(), ended: null, exit: null, log: '' };
   const child = spawn(BASH, [slash(path.join(KIT, 'scripts', script)), ...args], {
     cwd: project,
-    env: { ...process.env, ...env, FACTORY_CREDENTIALS: slash(CREDS), FACTORY_APPROVE_FILE: slash(approveFile), FACTORY_CHANGE_FILE: slash(changeFile) },
+    env: { ...process.env, ...env, FACTORY_CREDENTIALS: slash(CREDS), FACTORY_APPROVE_FILE: slash(approveFile), FACTORY_CHANGE_FILE: slash(changeFile), FACTORY_RUN_ID: id },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: process.platform !== 'win32', // its own process group, so Stop ends the agent too
   });
@@ -164,6 +165,13 @@ async function post(req, res, route) {
     if (!dir || !fs.existsSync(dir)) return json(res, 400, { message: 'That folder does not exist.' });
     const root = addProject(dir);
     return root ? json(res, 200, { message: 'Added.', path: root }) : json(res, 400, { message: 'That folder is not inside a git repository.' });
+  }
+  if (route === 'merge') { // a person clicked Merge on a run whose pull request is open
+    const run = runs.get(String(b.run));
+    const pr = run && (run.log.match(/agent-factory: pull request (https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)/) || [])[1];
+    if (!pr) return json(res, 400, { message: 'That run has no GitHub pull request to merge.' });
+    const r = startRun(run.project, 'merge', `Merge ${pr}`, 'merge.sh', [pr], {});
+    return r ? json(res, 200, { message: 'Merging.', run: r.id }) : json(res, 409, { message: 'This project is still busy with a run. Wait for it, or stop it.' });
   }
   if (route === 'forget-key') { // removes one saved key; the agent then uses its own login
     if (!SECRETS.includes(b.key)) return json(res, 400, { message: 'Unknown key.' });
@@ -264,7 +272,7 @@ function tickets(res, project) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://local');
-  const m = /^\/api\/(setup|run|answer|stop|change|projects|clear-runs|forget-key)$/.exec(url.pathname);
+  const m = /^\/api\/(setup|run|answer|stop|change|projects|clear-runs|forget-key|merge)$/.exec(url.pathname);
   if (req.method === 'POST' && m) return post(req, res, m[1]);
   if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Not allowed');
   if (url.pathname === '/api/state') {

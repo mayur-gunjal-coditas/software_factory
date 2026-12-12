@@ -159,6 +159,16 @@ function startConsole(cwd, env) {
     assert.strictEqual((await post(port, '/api/run', { project: 0, work: 'y'.repeat(200001) })).status, 400);
   });
 
+  await test('merge: needs the page header, and a run with a GitHub pull request', async () => {
+    assert.strictEqual((await post(port, '/api/merge', { run: 'x' }, { 'X-Agent-Factory': '' })).status, 403);
+    assert.strictEqual((await post(port, '/api/merge', { run: 'no-such-run' })).status, 400);
+    const r = await post(port, '/api/run', { project: 0, work: 'a run with no pull request' });
+    await waitRun(r.body.run);
+    const m = await post(port, '/api/merge', { run: r.body.run });
+    assert.strictEqual(m.status, 400);
+    assert.match(m.body.message, /no GitHub pull request/);
+  });
+
   await test('run with an uploaded plan: refuses other file types; the plan is the ticket; temp copy removed after', async () => {
     const data = Buffer.from('### Steps\n1. change it\n').toString('base64');
     assert.strictEqual((await post(port, '/api/run', { project: 0, work: '', plan: { name: 'x.exe', data } })).status, 400);

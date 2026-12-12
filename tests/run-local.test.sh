@@ -20,7 +20,8 @@ case "$*" in
   "issue view "*"--comments"*) echo "issue text" ;;
   "repo view "*defaultBranchRef*) echo main ;;
   "api user"*) echo me ;;
-  "pr create"*) while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$(dirname "$GH_LOG")/pr-body.txt"; shift; done ;;
+  "pr create"*) while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$(dirname "$GH_LOG")/pr-body.txt"; shift; done
+    echo "https://github.com/me/repo/pull/7" ;;
 esac
 exit 0
 EOF
@@ -54,6 +55,7 @@ EOF2
 chmod +x "$stub/gh" "$stub/opencode" "$stub/claude"
 # No terminal here: plans are approved automatically unless a test answers through FACTORY_APPROVE_FILE.
 export PATH="$stub:$PATH" GITHUB_REPOSITORY=me/repo FACTORY_MODEL=openrouter/x/y GH_TOKEN=dummy-token FACTORY_YES=1
+export FACTORY_HOME="$(mktemp -d)"  # the log trail goes here, not to your own ~/.agent-factory
 unset GITHUB_RUN_ID
 
 # A repo with a bare origin, as the developer's checkout; leaves the shell inside it.
@@ -253,6 +255,37 @@ check "Jira ticket -> fix-defect, branch factory/PROJ-7, title starts with the k
    grep -q "pr create.*--title PROJ-7 fix: two" "$GH_LOG" && grep -q "PUT /rest/api/2/issue/PROJ-7 .*factory:in-progress" "$t/jira.log" &&
    grep -q "PUT /rest/api/2/issue/PROJ-7 .*factory:verify" "$t/jira.log" && grep -q "POST /rest/api/2/issue/PROJ-7/comment .*Pull request" "$t/jira.log" &&
    ! grep -q "issue edit" "$GH_LOG"'
+
+echo "log trail, masking, heartbeat, merge"
+new_repo
+hb="$t/hb.jsonl"; port_file="$t/hb.port"
+node -e '
+  const http = require("http"), fs = require("fs");
+  const s = http.createServer((q, r) => { let b = ""; q.on("data", (d) => b += d);
+    q.on("end", () => { fs.appendFileSync(process.argv[2], q.headers.authorization + " " + b + "\n"); r.end("ok"); }); });
+  s.listen(0, "127.0.0.1", () => fs.writeFileSync(process.argv[1], String(s.address().port)));
+  setTimeout(() => process.exit(0), 60000);
+' "$port_file" "$hb" &
+hb_srv=$!
+for _ in $(seq 50); do [ -s "$port_file" ] && break; sleep 0.1; done
+FACTORY_HEARTBEAT_URL="http://127.0.0.1:$(cat "$port_file")/beat" HEARTBEAT_TOKEN=hb-secret-123 FACTORY_TEST_CMD='grep -q two app.txt' \
+  SAMPLE_API_KEY=key-abc123456789 bash "$runlocal" "make it two key-abc123456789" > "$t/out" 2>&1
+kill "$hb_srv" 2> /dev/null || true
+trail="$FACTORY_HOME/logs/work.log"
+check "run output and log trail mask a key, even when the ticket contains it" \
+  '! grep -q key-abc123456789 "$t/out" && grep -q "\*\*\*" "$t/out" && ! grep -q key-abc123456789 "$trail"'
+check "log trail: each line stamped with the time and run id, and kept across runs" \
+  'grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ [0-9]{14}-[0-9]+ factory: done\.$" "$trail" && n=$(wc -l < "$trail") &&
+   FACTORY_TEST_CMD=true bash "$runlocal" 5 > /dev/null 2>&1; [ "$(wc -l < "$trail")" -gt "$n" ]'
+check "heartbeat: posted at start, each step, PR open and the end, with the token as Bearer" \
+  'grep -q "^Bearer hb-secret-123 .*\"status\":\"started\"" "$hb" && grep -q "\"step\":\"plan\"" "$hb" &&
+   grep -q "\"step\":\"tests\"" "$hb" && grep -q "\"status\":\"pr-open\".*\"pr\":\"https://github.com/me/repo/pull/7\"" "$hb" &&
+   grep -q "\"status\":\"finished\".*\"exit\":0" "$hb"'
+check "PR open -> not merged without a yes; says how to merge" \
+  'grep -q "factory merge https://github.com/me/repo/pull/7" "$t/out" && ! grep -q "pr merge" "$GH_LOG"'
+bash "$root/scripts/merge.sh" https://github.com/me/repo/pull/7 > "$t/m.out" 2>&1
+check "factory merge -> squash-merges that GitHub PR" 'grep -q "^pr merge https://github.com/me/repo/pull/7 --squash" "$GH_LOG" && grep -q "factory: merged" "$t/m.out"'
+check "factory merge -> refuses anything but a GitHub PR URL" '! bash "$root/scripts/merge.sh" "https://evil.example/x; rm -rf /" > /dev/null 2>&1'
 
 echo "init.sh"
 new_repo
