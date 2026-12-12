@@ -280,7 +280,21 @@ ask() { # writes $work/answer: approve | reject | answer, then your answers on t
     esac
   fi
 }
-if [ -n "$plan_file" ]; then
+# --- A change to the ticket sent during the run (factory ui writes it to FACTORY_CHANGE_FILE) ---
+# Taken when the current step ends: the plan is revised from it, then build, review and docs run again
+# on the work so far. A step already running is not interrupted.
+changed() { [ -n "${FACTORY_CHANGE_FILE:-}" ] && [ -s "$FACTORY_CHANGE_FILE" ] && [ ! -s .factory/stop.md ]; }
+rev=0; code_note=""
+while :; do
+if [ "$rev" -gt 0 ]; then
+  mv "$FACTORY_CHANGE_FILE" "$work/change"  # a change sent from now on waits for the next step
+  { printf '\n## Change request %s (sent during the run; where it conflicts with the text above, it wins)\n\n' "$rev"; cat "$work/change"; } >> .factory/issue.md
+  phases="plan code review docs"; rm -f .factory/findings.md
+  [ ! -f "$ck/done" ] || : > "$ck/done"  # steps kept for retry were for the old ticket
+  echo "factory: revising the plan with change request $rev:"; sed 's/^/  | /' "$work/change"
+  phase plan "$MODEL_PLAN" "The human changed the ticket during the run: see the Change request sections at the end of .factory/issue.md. Rewrite .factory/plan.md to cover the change; keep the parts that still hold."
+  code_note="The ticket changed during the run: see the Change request sections at the end of .factory/issue.md and the revised .factory/plan.md. Your earlier changes are in the working tree: update them and their tests to the revised plan, do not start over, and update .factory/evidence.md."
+elif [ -n "$plan_file" ]; then
   case "$plan_file" in *.docx) node "$kit/scripts/lib/docx.js" "$plan_file" > .factory/plan.md ;; *) cp "$plan_file" .factory/plan.md ;; esac
   [ -s .factory/plan.md ] || die "the plan file is empty"
   echo "factory: plan given ($(basename "$plan_file")), planner skipped:"; sed 's/^/  | /' .factory/plan.md
@@ -288,6 +302,7 @@ else phase plan "$MODEL_PLAN"; fi
 round=0
 while [[ " $phases " == *" plan "* ]] && [ ! -s .factory/stop.md ]; do
   [ -s .factory/plan.md ] || { echo "The agent wrote no plan." > .factory/stop.md; break; }
+  if changed; then rev=$((rev + 1)); continue 2; fi
   echo "factory: plan ready:"; sed 's/^/  | /' .factory/plan.md
   if [ "${FACTORY_YES:-}" = 1 ]; then echo "factory: plan approved (FACTORY_YES)"; break; fi
   ask
@@ -302,8 +317,10 @@ while [[ " $phases " == *" plan "* ]] && [ ! -s .factory/stop.md ]; do
   esac
 done
 if [[ " $phases " == *" plan "* ]] || [ -n "$plan_file" ]; then checkpoint plan; fi
-phase code "$MODEL_CODE"
+if changed; then rev=$((rev + 1)); continue; fi
+phase code "$MODEL_CODE" "$code_note"
 [[ " $phases " != *" code "* ]] || checkpoint code
+if changed; then rev=$((rev + 1)); continue; fi
 # Independent review; CRITICAL or HIGH findings go back to the builder, a bounded number of times.
 if [[ " $phases " == *" review "* ]] && [ ! -s .factory/stop.md ]; then
   max="${FACTORY_MAX_FIX_ROUNDS:-2}"; [[ "$max" =~ ^[0-9]+$ ]] || max=2
@@ -311,6 +328,7 @@ if [[ " $phases " == *" review "* ]] && [ ! -s .factory/stop.md ]; then
   while :; do
     rm -f .factory/findings.md
     phase review "$MODEL_REVIEW"
+    if changed; then rev=$((rev + 1)); continue 2; fi
     if [ ! -s .factory/findings.md ]; then echo "factory: review: the reviewer wrote no findings file; continuing without it"; break; fi
     blocking=$(sed -n 's/^Blocking: *\([0-9][0-9]*\).*/\1/p' .factory/findings.md | head -n 1)
     blocking=${blocking:-0}
@@ -327,15 +345,23 @@ if [[ " $phases " == *" review "* ]] && [ ! -s .factory/stop.md ]; then
     echo "factory: fixing review findings (round $round of $max)"
     phase code "$MODEL_CODE" "Remediation round $round: your earlier changes are already in the working tree, so do not start over. Fix only the blocking findings in .factory/findings.md, rerun the tests, and update .factory/evidence.md."
     checkpoint code  # keep the fixed code, so a retry reviews it
+    if changed; then rev=$((rev + 1)); continue 2; fi
   done
 fi
 [[ " $phases " != *" review "* ]] || checkpoint review
 phase docs "$MODEL_DOCS"
+if changed; then rev=$((rev + 1)); continue; fi
 if [[ " $phases " == *" docs "* ]]; then
   if [ -s .factory/findings.md ] && [ -s .factory/pr-body.md ]; then
     { echo; echo "## Independent review"; echo; cat .factory/findings.md; } >> .factory/pr-body.md
   fi
   checkpoint docs
+fi
+break
+done
+if [ -n "${FACTORY_CHANGE_FILE:-}" ]; then
+  echo "factory: build finished; a change from now on needs a new run"
+  if [ -s "$FACTORY_CHANGE_FILE" ]; then echo "factory: a change request came too late and was not used; start a new run with it"; fi
 fi
 
 bash "$kit/scripts/package.sh" "$work/out" "$base"

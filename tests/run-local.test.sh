@@ -29,7 +29,9 @@ cat > "$stub/opencode" <<'EOF'
 #!/usr/bin/env bash
 prompt="${@: -1}"
 phase=$(printf '%s' "$prompt" | sed -n 's/.*Run only the \([a-z]*\) phase.*/\1/p')
-echo "$phase token=${GH_TOKEN:-none} skill=$(printf '%s' "$prompt" | sed -n 's|.*skills/\([a-z-]*\)/SKILL.md.*|\1|p') plan=$(grep -v '^$' .factory/plan.md 2>/dev/null | tail -n 1) answers=$(grep -q '^## Answers' .factory/issue.md && echo yes)" >> "$AGENT_LOG"
+echo "$phase token=${GH_TOKEN:-none} skill=$(printf '%s' "$prompt" | sed -n 's|.*skills/\([a-z-]*\)/SKILL.md.*|\1|p') plan=$(grep -v '^$' .factory/plan.md 2>/dev/null | tail -n 1) answers=$(grep -q '^## Answers' .factory/issue.md && echo yes) change=$(grep -q '^## Change request' .factory/issue.md && echo yes)" >> "$AGENT_LOG"
+# STUB_CHANGE_AT=code: a person changes the ticket from factory ui while that phase runs (once).
+if [ "$phase" = "${STUB_CHANGE_AT:-}" ] && [ ! -e "$AGENT_LOG.changed" ]; then echo "Also cap resends at 5" > "$FACTORY_CHANGE_FILE"; touch "$AGENT_LOG.changed"; fi
 grep -q "rate limit" .factory/issue.md && echo "saw-requirement" >> "$AGENT_LOG"
 case "$phase" in
   review)
@@ -104,6 +106,13 @@ STUB_REVIEWS="0" FACTORY_TEST_CMD=true bash "$runlocal" --from review 5 > "$t/ou
 check "review blocked, retry from review -> builder not rerun, plan and code kept, PR opened" \
   '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "review docs " ] && grep -q "^review.*plan=Plan: change app.txt" "$AGENT_LOG" &&
    pushed && [ "$(remote show factory/issue-5:app.txt)" = two ]'
+
+new_repo
+STUB_CHANGE_AT=code FACTORY_CHANGE_FILE="$t/change" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
+check "change sent mid-run -> taken after the step, plan revised, code updated with it, then review and docs, PR opened" \
+  '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "plan code plan code review docs " ] &&
+   [ "$(grep "^code" "$AGENT_LOG" | sed -n 2p | grep -c "change=yes")" = 1 ] && grep -q "revising the plan with change request 1" "$t/out" &&
+   grep -q "Also cap resends at 5" "$t/out" && [ ! -e "$t/change" ] && pushed'
 
 new_repo
 STUB_LABELS="factory:refactor" FACTORY_TEST_CMD=true bash "$runlocal" 5 > /dev/null 2>&1

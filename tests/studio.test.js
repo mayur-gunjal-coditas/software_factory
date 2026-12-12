@@ -134,6 +134,8 @@ function startConsole(cwd, env) {
     assert.strictEqual(path.resolve(run.project).toLowerCase(), path.resolve(a).toLowerCase());
     assert.strictEqual((await post(port, '/api/answer', { run: runId, action: 'approve' })).status, 409);
     assert.strictEqual((await post(port, '/api/stop', { run: runId })).status, 409);
+    assert.strictEqual((await post(port, '/api/change', { run: runId, text: '' })).status, 400);
+    assert.strictEqual((await post(port, '/api/change', { run: runId, text: 'also cap at 5' })).status, 409);
   });
 
   await test('retry: starts the same work from a step; a retry with an uploaded plan is refused', async () => {

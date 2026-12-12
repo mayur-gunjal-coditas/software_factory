@@ -65,6 +65,17 @@ tests` (or `code`, `review`, `docs`). Only that step and the ones after it
 run again, on the latest default branch, so fixing `main` and retrying the
 tests costs no agent tokens. The kept work is deleted once the PR opens.
 
+**Change the ticket during a run.** While a run is working, its page has a
+**Change the ticket** box. A change is not lost if you send it in the middle
+of a step: it is used when the current step ends. It is added to the ticket
+text the agent reads, under `## Change request 1`. The planner revises the
+plan, and you approve the plan again. The builder then updates the work
+already done (it does not start over), and review and docs run again. While
+the plan is waiting for you, write the change in its answers box instead. A
+change sent after the docs step is not used: start a new run with it. In
+Actions, a run uses the issue as it was when the run started. To change one
+there, cancel the run, edit the issue, and add the label again.
+
 **API keys are optional.** With no key (or an empty one), the agent uses its
 own login: for Claude Code, the account you signed in with by running
 `claude`. A saved key wins over that login; **Remove saved key** in Settings

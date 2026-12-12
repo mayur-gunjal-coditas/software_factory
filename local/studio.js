@@ -75,7 +75,7 @@ function projectInfo(root) {
 
 // --- Runs ---
 const runs = new Map();
-const live = new Map(); // id -> { child, approveFile }
+const live = new Map(); // id -> { child, approveFile, changeFile }
 for (const f of fs.readdirSync(RUNS).filter((x) => x.endsWith('.json'))) {
   try {
     const r = JSON.parse(fs.readFileSync(path.join(RUNS, f), 'utf8'));
@@ -91,10 +91,11 @@ function startRun(project, type, title, script, args, env) {
   if (busy(project)) return null;
   const id = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14) + '-' + Math.random().toString(36).slice(2, 6);
   const approveFile = path.join(os.tmpdir(), `factory-approve-${id}`);
+  const changeFile = path.join(os.tmpdir(), `factory-change-${id}`);
   const r = { id, project, type, title, work: args[0] || '', started: new Date().toISOString(), ended: null, exit: null, log: '' };
   const child = spawn(BASH, [slash(path.join(KIT, 'scripts', script)), ...args], {
     cwd: project,
-    env: { ...process.env, ...env, FACTORY_CREDENTIALS: slash(CREDS), FACTORY_APPROVE_FILE: slash(approveFile) },
+    env: { ...process.env, ...env, FACTORY_CREDENTIALS: slash(CREDS), FACTORY_APPROVE_FILE: slash(approveFile), FACTORY_CHANGE_FILE: slash(changeFile) },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: process.platform !== 'win32', // its own process group, so Stop ends the agent too
   });
@@ -106,9 +107,10 @@ function startRun(project, type, title, script, args, env) {
     r.ended = new Date().toISOString(); r.exit = code;
     live.delete(id); saveRun(r);
     fs.rm(approveFile, { force: true }, () => {});
+    fs.rm(changeFile, { force: true }, () => {});
     if (env.FACTORY_PLAN_FILE) fs.rm(path.dirname(env.FACTORY_PLAN_FILE), { recursive: true, force: true }, () => {});
   });
-  runs.set(id, r); live.set(id, { child, approveFile }); saveRun(r);
+  runs.set(id, r); live.set(id, { child, approveFile, changeFile }); saveRun(r);
   return r;
 }
 function stopRun(id) {
@@ -176,9 +178,18 @@ async function post(req, res, route) {
     }
     return json(res, 200, { message: `Removed ${n} run(s).`, removed: n });
   }
-  if (route === 'answer' || route === 'stop') {
+  if (route === 'answer' || route === 'stop' || route === 'change') {
     const r = runs.get(String(b.run));
     if (!r) return json(res, 404, { message: 'No such run.' });
+    if (route === 'change') { // a change to the ticket, taken by run-local.sh when its current step ends
+      const text = typeof b.text === 'string' ? b.text.trim() : '';
+      if (!text || text.length > 20000 || text.includes('\0')) return json(res, 400, { message: 'Write the change (up to 20,000 characters).' });
+      if (!live.has(r.id) || r.type !== 'run' || /factory: build finished/.test(r.log)) return json(res, 409, { message: 'That run is past its build. Start a new run with the change.' });
+      if (waiting(r)) return json(res, 409, { message: 'The plan is waiting for you: write the change in its answers box.' });
+      fs.appendFileSync(live.get(r.id).changeFile, text + '\n\n');
+      r.log += '\nfactory ui: change request sent; it is taken when the current step ends\n';
+      return json(res, 200, { message: 'Sent. It is taken when the current step ends.' });
+    }
     if (route === 'stop') return stopRun(r.id) ? json(res, 200, { message: 'Stopping.' }) : json(res, 409, { message: 'That run is not going.' });
     if (!waiting(r)) return json(res, 409, { message: 'Nothing is waiting for approval.' });
     const action = ['approve', 'reject', 'answer'].includes(b.action) ? b.action : null;
@@ -253,7 +264,7 @@ function tickets(res, project) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://local');
-  const m = /^\/api\/(setup|run|answer|stop|projects|clear-runs|forget-key)$/.exec(url.pathname);
+  const m = /^\/api\/(setup|run|answer|stop|change|projects|clear-runs|forget-key)$/.exec(url.pathname);
   if (req.method === 'POST' && m) return post(req, res, m[1]);
   if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Not allowed');
   if (url.pathname === '/api/state') {

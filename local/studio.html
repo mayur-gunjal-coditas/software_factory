@@ -199,7 +199,7 @@ function analyze(r) {
   const plan = pi < 0 ? '' : log.slice(pi).split('\n').slice(1).filter((l, i, all) => all.slice(0, i + 1).every((x) => x.startsWith('  |'))).map((l) => l.replace(/^ {2}\| ?/, '')).join('\n').trim();
   const oq = (plan.match(/^#+ *Open questions *\n([\s\S]*?)(?=^#+ |$(?![\s\S]))/mi) || [])[1];
   const questions = oq && !/^\s*none\.?\s*$/i.test(oq) ? oq.trim() : '';
-  const revisions = (log.match(/factory: revising the plan with your answers/g) || []).length;
+  const revisions = (log.match(/factory: revising the plan with/g) || []).length;
   const reviews = [...log.matchAll(/^factory: review: (\d+) blocking\n((?: {2}\| .*\n?)*)/gm)];
   const lastReview = reviews.length ? reviews[reviews.length - 1] : null;
   const findings = lastReview ? lastReview[2].split('\n').map((l) => l.slice(4)).map((l) => l.match(/^- \[(\w+)\] \[(\w+)\] (.*)$/)).filter(Boolean).map((m) => ({ sev: m[1], lens: m[2], text: m[3] })) : [];
@@ -353,7 +353,18 @@ function actions(r, a) {
         h('button', { onclick: () => ta.value.trim() ? send({ action: 'answer', text: ta.value }) : toast('Write your answers first.') }, 'Send answers'),
         h('button', { class: 'ghost', onclick: () => send({ action: 'reject' }) }, 'Reject')));
   }
-  if (r.running) return box('', h('p', {}, 'The factory is working. This can take several minutes.'), h('button', { class: 'warn', onclick: () => api('/api/stop', { run: r.id }).catch((e) => toast(e.message)) }, 'Stop this run'));
+  if (r.running) {
+    const stop = h('button', { class: 'warn', onclick: () => api('/api/stop', { run: r.id }).catch((e) => toast(e.message)) }, 'Stop this run');
+    if (r.type !== 'run' || /factory: build finished/.test(r.tail || r.log || '')) return box('', h('p', {}, 'The factory is working. This can take several minutes.'), stop);
+    const ta = h('textarea', { id: 'change', 'aria-label': 'A change to the ticket' }, answerDrafts['change-' + r.id] || '');
+    ta.oninput = () => { answerDrafts['change-' + r.id] = ta.value; };
+    const send = () => ta.value.trim() ? api('/api/change', { run: r.id, text: ta.value })
+      .then((x) => { delete answerDrafts['change-' + r.id]; ta.value = ''; document.activeElement.blur(); toast(x.message); })
+      .catch((e) => toast(e.message)) : toast('Write the change first.');
+    return box('', h('p', {}, 'The factory is working. This can take several minutes.'),
+      h('label', { for: 'change', class: 'hint' }, 'Change the ticket: taken when the current step ends; the plan is revised (you approve it again) and the build continues from the work so far.'), ta,
+      h('div', { class: 'row' }, h('button', { onclick: send }, 'Send change'), stop));
+  }
   if (a.pr) return box('ok', h('p', {}, h('b', {}, 'Pull request ready for your review. ')), h('a', { href: a.pr, target: '_blank', rel: 'noopener' }, a.pr));
   if (a.label === 'Rejected') return box('', h('p', {}, 'You rejected the plan, so nothing was built.'));
   const keptNote = a.kept.length ? h('p', { class: 'sub' }, 'The work so far is kept: use Retry from here on a step below to rerun only that step and the ones after it.') : null;
