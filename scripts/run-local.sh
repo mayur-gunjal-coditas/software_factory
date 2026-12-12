@@ -76,33 +76,18 @@ trail="${FACTORY_HOME:-$HOME/.agent-factory}/logs/$(basename "$root").log"
 exec > >(node "$kit/scripts/lib/mask.js" "$trail" "$run_id") 2>&1
 echo "factory: run $run_id for $ref (log trail: $trail)"
 
-# Heartbeat: if FACTORY_HEARTBEAT_URL is set, the run posts its state there when it starts, at each
-# step, every 30 seconds, and when it ends. A failed post never stops the run.
-hb_state=$(mktemp)
-beat() { # status [step]
+# Heartbeat: if FACTORY_HEARTBEAT_URL is set, the run reports to a Factory Floor style server: its stages when
+# it starts, a heartbeat every 30 seconds, each stage change, your approvals, the pull request, and the end
+# (done, or blocked when it is handed back). Every post prints one line with the server's answer, so a
+# rejected message shows in the run log. A failed post never stops the run. Format: scripts/lib/heartbeat.js.
+hb_state=$(mktemp); hb_log=$(mktemp)
+beat() { # type [--stage S] [--status ST] [--now TEXT] [--message TEXT] [--human 1]
   [ -n "${FACTORY_HEARTBEAT_URL:-}" ] || return 0
-  [ -z "${2:-}" ] || echo "$2" > "$hb_state"
-  local err
-  err=$(HB_STATUS="$1" HB_STEP="$(cat "$hb_state" 2> /dev/null)" HB_RUN="$run_id" HB_TICKET="$ref" HB_PR="${pr_url:-}" HB_EXIT="${rc:-}" \
-    node -e 'const e = process.env, h = { "Content-Type": "application/json" };
-      if (e.HEARTBEAT_TOKEN) h.Authorization = "Bearer " + e.HEARTBEAT_TOKEN;
-      const b = { run: e.HB_RUN, ticket: e.HB_TICKET, repo: e.HB_REPO, step: e.HB_STEP, status: e.HB_STATUS, time: new Date().toISOString() };
-      if (e.HB_PR) b.pr = e.HB_PR; if (e.HB_EXIT) b.exit = Number(e.HB_EXIT);
-      fetch(e.FACTORY_HEARTBEAT_URL, { method: "POST", headers: h, body: JSON.stringify(b), signal: AbortSignal.timeout(5000) })
-        .then((r) => { if (!r.ok) console.log("the server answered HTTP " + r.status + (r.status === 401 || r.status === 403 ? " (check the heartbeat token)" : "")); })
-        .catch((x) => console.log(String((x.cause && x.cause.message) || x.message)));' 2>&1) || true
-  # A failed post never stops the run, but the first one is shown, so a wrong URL or token is not silent.
-  if [ -n "$err" ] && [ ! -e "$hb_state.warned" ]; then
-    echo "factory: heartbeat post to $FACTORY_HEARTBEAT_URL failed: $err (later failures are not shown)"; : > "$hb_state.warned"
-  fi
+  HB_STATE="$hb_state" node "$kit/scripts/lib/heartbeat.js" "$@" || true
+  # lines the background timer collected (failures only): shown here, in the run's own output
+  if [ -s "$hb_log" ]; then cat "$hb_log"; : > "$hb_log"; fi
 }
-export HB_REPO="$(basename "$root")"
 pr_url=""; hb_pid=""
-if [ -n "${FACTORY_HEARTBEAT_URL:-}" ]; then
-  beat started start
-  ( while sleep 30 && kill -0 $$ 2> /dev/null; do beat running; done ) > /dev/null 2>&1 &
-  hb_pid=$!
-fi
 export AGENT="${FACTORY_AGENT:-opencode}"
 MODEL_PLAN="${FACTORY_MODEL_BIG:-${FACTORY_MODEL:-}}"
 MODEL_CODE="${FACTORY_MODEL_CODE:-${FACTORY_MODEL:-}}"
@@ -175,7 +160,11 @@ cleanup() {
   if [ -n "${ck:-}" ] && [ -s "$ck/done" ]; then echo "factory: kept for retry: $(tr '\n' ' ' < "$ck/done" | sed 's/ $//')"; fi
   rm -rf "$work"
   [ -z "$hb_pid" ] || kill "$hb_pid" 2> /dev/null || true
-  beat finished end; rm -f "$hb_state" "$hb_state.warned"
+  if [ -z "$hb_pid" ]; then :  # never started reporting: nothing to close
+  elif [ "$rc" = 0 ] && [ -n "$pr_url" ]; then beat done --message "Pull request opened: $pr_url"
+  elif [ "$rc" = 0 ]; then beat heartbeat --status blocked --now "Handed back to a person: no pull request was opened"
+  else beat heartbeat --status blocked --now "The run stopped with an error (exit $rc)"; fi
+  rm -f "$hb_state" "$hb_log"
 }
 trap cleanup EXIT
 fresh() { # a clean worktree of the base commit; leaves the shell inside it
@@ -253,6 +242,13 @@ else
   rm -rf "$ck"  # a new run starts clean
 fi
 echo "factory: ${src}${id:+ $id}: $kind (${phases// / -> }) with $AGENT; code on $host"
+if [ -n "${FACTORY_HEARTBEAT_URL:-}" ]; then
+  export HB_REMOTE="$remote"
+  HB_STAGES="$phases tests pr" beat pipeline --stage "$(echo "$phases tests" | awk '{print $1}')" --status working --now "Starting: $kind"
+  # The timer writes to a file, not to the run's output: a leftover child must not hold that output open.
+  ( while sleep 30 && kill -0 $$ 2> /dev/null; do HB_QUIET=1 beat heartbeat; done ) >> "$hb_log" 2>&1 &
+  hb_pid=$!
+fi
 [ -z "$from" ] || echo "factory: retry from $from, with the work kept from the last run ($(tr '\n' ' ' < "$ck/done" | sed 's/ $//'))"
 
 case "$report_src" in
@@ -353,7 +349,9 @@ phase() { # name, model, [extra instructions]
     mapfile -d '' -t llm_env < <(node "$kit/scripts/lib/llm.js" env "$AGENT" "$2")
   fi
   echo "factory: $1 phase on ${mdl:-default model}"
-  beat running "$1"
+  case "$1" in plan) hb_now="Planning: reading the ticket and your code" ;; code) hb_now="Building: tests first, then the code" ;;
+    review) hb_now="Reviewing: code, security and UX" ;; docs) hb_now="Writing the pull request description" ;; *) hb_now="$1" ;; esac
+  beat stage_change --stage "$1" --status working --now "$hb_now"
   # No GitHub token in the agent's environment; it hands off through .factory/ files as in Actions.
   case "$AGENT" in
     opencode) env -u GH_TOKEN -u GITHUB_TOKEN ${llm_env[@]+"${llm_env[@]}"} opencode run --model "$mdl" --agent build --auto "$prompt" ;;
@@ -381,7 +379,7 @@ phase() { # name, model, [extra instructions]
 ask() { # writes $work/answer: approve | reject | answer, then your answers on the next lines
   if [ -n "${FACTORY_APPROVE_FILE:-}" ]; then
     echo "factory: waiting for approval: plan"  # `factory ui` answers through this file
-    beat waiting approval
+    beat heartbeat --stage plan --status waiting_on_human --now "Waiting for you to approve the plan or answer its questions"
     until [ -s "$FACTORY_APPROVE_FILE" ]; do sleep 1; done
     cat "$FACTORY_APPROVE_FILE" > "$work/answer"; rm -f "$FACTORY_APPROVE_FILE"
   else
@@ -394,6 +392,7 @@ ask() { # writes $work/answer: approve | reject | answer, then your answers on t
       *) echo reject > "$work/answer" ;;
     esac
   fi
+  beat human_intervention --stage plan --status working --now "A person answered the plan: $(head -n 1 "$work/answer")" --human 1
 }
 # --- A change to the ticket sent during the run (factory ui writes it to FACTORY_CHANGE_FILE) ---
 # Taken when the current step ends: the plan is revised from it, then build, review and docs run again
@@ -489,7 +488,7 @@ verdict=skip
 if [ ! -s .factory/stop.md ] && [ -s .factory/pr-title.txt ] && [ -n "$(git status --porcelain)" ]; then
   install
   echo "factory: rerunning '$TEST_CMD' on a clean worktree"
-  beat running tests
+  beat stage_change --stage tests --status working --now "Rerunning the tests on a clean copy"
   db_up verify  # an empty database, so every migration must apply from scratch
   # A fresh checkout: the setup step applies every migration from scratch, so a bad one fails here.
   if checks > "$work/test.log" 2>&1; then verdict=pass; else verdict=fail; fi
@@ -522,7 +521,7 @@ if [ -n "$branch" ] && git ls-remote --exit-code origin "refs/heads/$branch" > /
 # The PR is open: a person decides whether it goes into the default branch. Never merged without a yes.
 pr_url=$(sed -n 's/^Pull request: \(http[^ ]*\)$/\1/p' .factory/comment.md 2> /dev/null | head -n 1)
 if [ -n "$pr_url" ]; then
-  beat pr-open pr
+  beat artifact --stage pr --status working --now "Pull request opened" --message "Pull request opened: $pr_url"
   if [ -n "${FACTORY_APPROVE_FILE:-}" ]; then
     echo "factory: merge it into $default with Merge into $default on the run page, or on GitHub"
   elif [ -z "${FACTORY_YES:-}" ] && printf '\nMerge this pull request into %s now? [y/N]: ' "$default" 2> /dev/null > /dev/tty &&

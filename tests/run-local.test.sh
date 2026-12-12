@@ -115,8 +115,8 @@ check "FACTORY_DB=postgres -> docker is down, so podman runs two databases (agen
   'pushed && [ "$(grep -c "^run " "$CT_LOG")" -eq 2 ] && [ "$(grep -c "^rm -f" "$CT_LOG")" -ge 2 ] && ! grep -q "could not start" "$t/out"'
 new_repo
 FACTORY_HEARTBEAT_URL="http://127.0.0.1:1/beat" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
-check "heartbeat URL that cannot be reached -> the first failure is shown once, the run still opens its PR" \
-  'pushed && [ "$(grep -c "heartbeat post to .* failed" "$t/out")" -eq 1 ]'
+check "heartbeat URL that cannot be reached -> the failure is shown in the log, the run still opens its PR" \
+  'pushed && grep -q "factory: heartbeat pipeline plan working -> FAILED" "$t/out"'
 # Someone fixes main meanwhile; the retry reruns only the tests, on the latest main.
 git clone -q "$t/origin.git" "$t/other" && (cd "$t/other" && git config user.email t@t && git config user.name t && git config core.autocrlf false &&
   echo fixed > main-fix.txt && git add main-fix.txt && git commit -q -m fix && git push -q origin main)
@@ -304,10 +304,36 @@ check "run output and log trail mask a key, even when the ticket contains it" \
 check "log trail: each line stamped with the time and run id, and kept across runs" \
   'grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ [0-9]{14}-[0-9]+ factory: done\.$" "$trail" && n=$(wc -l < "$trail") &&
    FACTORY_TEST_CMD=true bash "$runlocal" 5 > /dev/null 2>&1; [ "$(wc -l < "$trail")" -gt "$n" ]'
-check "heartbeat: posted at start, each step, PR open and the end, with the token as Bearer" \
-  'grep -q "^Bearer hb-secret-123 .*\"status\":\"started\"" "$hb" && grep -q "\"step\":\"plan\"" "$hb" &&
-   grep -q "\"step\":\"tests\"" "$hb" && grep -q "\"status\":\"pr-open\".*\"pr\":\"https://github.com/me/repo/pull/7\"" "$hb" &&
-   grep -q "\"status\":\"finished\".*\"exit\":0" "$hb"'
+check "heartbeat: the stages first, then each stage, the PR, and done, in the server's format, with the token as Bearer" \
+  'grep -q "^Bearer hb-secret-123 {\"type\":\"pipeline\",\"stages\":\[\"plan\",\"code\",\"review\",\"docs\",\"tests\",\"pr\"\],\"stage\":\"plan\",\"status\":\"working\"" "$hb" &&
+   grep -q "\"type\":\"stage_change\",\"stage\":\"code\",\"status\":\"working\"" "$hb" &&
+   grep -q "\"type\":\"stage_change\",\"stage\":\"tests\"" "$hb" && grep -q "\"type\":\"artifact\",\"stage\":\"pr\".*pull/7" "$hb" &&
+   grep -q "\"type\":\"done\",\"status\":\"done\",\"message\":\"Pull request opened: https://github.com/me/repo/pull/7\"" "$hb"'
+check "heartbeat: only types and statuses the server accepts, each stage one it was told about, no old fields" \
+  '! grep -qE "\"status\":\"(started|running|waiting|pr-open|finished)\"|\"step\"|\"run\":|\"ticket\"" "$hb" &&
+   ! grep -q "hb-secret-123" "$t/out" &&
+   ! grep "\"type\":\"stage_change\"" "$hb" | grep -qvE "\"stage\":\"(plan|code|review|docs|tests)\""'
+check "heartbeat: every post prints the server's answer in the run log" \
+  'grep -q "factory: heartbeat pipeline plan working -> 200" "$t/out" && grep -q "factory: heartbeat done -> 200" "$t/out"'
+new_repo
+node -e '
+  const http = require("http"), fs = require("fs");
+  const s = http.createServer((q, r) => { q.resume(); q.on("end", () => { r.writeHead(400, { "content-type": "application/json" });
+    r.end(JSON.stringify({ error: "invalid event", problems: ["status must be one of: working, blocked, waiting_on_human, done"] })); }); });
+  s.listen(0, "127.0.0.1", () => fs.writeFileSync(process.argv[1], String(s.address().port)));
+  setTimeout(() => process.exit(0), 60000);
+' "$t/rej.port" &
+rej_srv=$!
+for _ in $(seq 50); do [ -s "$t/rej.port" ] && break; sleep 0.1; done
+FACTORY_HEARTBEAT_URL="http://127.0.0.1:$(cat "$t/rej.port")/beat" HEARTBEAT_TOKEN=hb-secret-123 FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1 || true
+kill "$rej_srv" 2> /dev/null || true
+check "heartbeat: a server that rejects it -> the answer is in the run log, and the run still opens its PR" \
+  'grep -q "factory: heartbeat pipeline plan working -> 400 REJECTED: .*status must be one of" "$t/out" && pushed && grep -q "factory: done\." "$t/out"'
+new_repo
+FACTORY_HEARTBEAT_URL="http://127.0.0.1:1/beat" HEARTBEAT_TOKEN=hb-secret-123 FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1 || true
+check "heartbeat: a server that cannot be reached -> logged as FAILED, run still opens its PR" \
+  'grep -q "factory: heartbeat pipeline plan working -> FAILED" "$t/out" && pushed'
+
 check "PR open -> not merged without a yes; says how to merge" \
   'grep -q "factory merge https://github.com/me/repo/pull/7" "$t/out" && ! grep -q "pr merge" "$GH_LOG"'
 bash "$root/scripts/merge.sh" https://github.com/me/repo/pull/7 > "$t/m.out" 2>&1
