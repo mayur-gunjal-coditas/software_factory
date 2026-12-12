@@ -21,6 +21,13 @@
 #   FACTORY_MODEL_SMALL  docs: PR title and body (a small, cheap model)
 #   FACTORY_TEST_CMD  the test command the workflow reruns itself after the agent, default `npm test`.
 #                   If it fails, no PR is opened and the issue goes to factory:needs-human.
+#   FACTORY_SETUP_CMD  optional: run first on every machine, e.g. `npm run db:migrate`. A PostgreSQL
+#                   database is running for it at $DATABASE_URL (image: FACTORY_DB_IMAGE, default postgres:16).
+#                   Setting it also lets the agent add database migrations. The verify job starts from an
+#                   empty database, so every migration must apply from scratch.
+#   FACTORY_CHECK_CMD  optional: types and build, e.g. `npx tsc --noEmit && npm run build`. Must pass.
+#   FACTORY_E2E_CMD    optional: browser tests, e.g. `npx playwright install --with-deps chromium && npx playwright test`
+#                   (let Playwright's webServer setting start the app). Must pass.
 #   FACTORY_RUNNER  runner label, default ubuntu-latest; e.g. self-hosted for your own GPU machine
 #   FACTORY_PROJECT optional: a GitHub Projects board number; cards then follow each issue's stage.
 #                   Also needs the secret FACTORY_PROJECT_TOKEN (classic token with the project scope).
@@ -63,6 +70,11 @@ env:
   KIND: ${{ contains(github.event.issue.labels.*.name, 'factory:feature') && 'feature' || contains(github.event.issue.labels.*.name, 'factory:refactor') && 'refactor' || 'bug' }}
   # Feature mode only: the factory:backlog run plans, the factory:plan-approved run builds.
   STAGE: ${{ github.event.label.name == 'factory:plan-approved' && 'build' || 'plan' }}
+  SETUP_CMD: ${{ vars.FACTORY_SETUP_CMD }}
+  CHECK_CMD: ${{ vars.FACTORY_CHECK_CMD }}
+  TEST_CMD: ${{ vars.FACTORY_TEST_CMD || 'npm test' }}
+  E2E_CMD: ${{ vars.FACTORY_E2E_CMD }}
+  DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
   KIT_REF: main  # the agent-factory kit version; pin to a tag or commit SHA once you depend on it
 
 jobs:
@@ -108,6 +120,13 @@ jobs:
     permissions:
       contents: read  # read-only: this job's token can change nothing
       issues: read    # read the issue text
+    services:
+      postgres:  # shortcut: always started, a few seconds wasted when the repo has no database
+        image: ${{ vars.FACTORY_DB_IMAGE || 'postgres:16' }}
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -159,6 +178,17 @@ jobs:
           node-version: 20
       - name: Install dependencies
         run: npm ci --ignore-scripts
+      - name: Tell the agent which checks exist, and set up the database
+        run: |
+          {
+            echo "# Checks for this repo (run from the repo root)"
+            echo "- Setup (applies migrations; run first, and again after adding a migration): ${SETUP_CMD:-none}"
+            echo "- Types and build: ${CHECK_CMD:-none}"
+            echo "- Tests: $TEST_CMD"
+            echo "- Browser tests (real browser): ${E2E_CMD:-none}"
+            [ -z "$SETUP_CMD" ] || echo "- Migrations: allowed. This repo has a setup command, so you may add one."
+          } > .factory/checks.md
+          if [ -n "$SETUP_CMD" ]; then bash -c "$SETUP_CMD"; fi
 
       # Each agent only edits code and writes .factory/ hand-off files. None has GitHub access.
       # Phases run plan -> code -> docs, passing work through .factory/ files; a stop.md ends the chain.
@@ -292,9 +322,16 @@ jobs:
     needs: [claim, fix]
     if: always() && needs.claim.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
+    services:
+      postgres:
+        image: ${{ vars.FACTORY_DB_IMAGE || 'postgres:16' }}
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     outputs:
       verdict: ${{ steps.test.outputs.verdict }}
       log: ${{ steps.test.outputs.log }}
@@ -339,11 +376,12 @@ jobs:
         id: test
         env:
           RUN: ${{ steps.apply.outputs.run }}
-          TEST_CMD: ${{ vars.FACTORY_TEST_CMD || 'npm test' }}
         run: |
           verdict=skip
           if [ "$RUN" = true ]; then
-            if bash -c "$TEST_CMD" > "$RUNNER_TEMP/test.log" 2>&1; then verdict=pass; else verdict=fail; fi
+            # Empty database, then in order: setup (every migration from scratch), types and build, tests, browser tests.
+            checks() { for c in "$SETUP_CMD" "$CHECK_CMD" "$TEST_CMD" "$E2E_CMD"; do [ -z "$c" ] || { echo "running '$c'"; bash -c "$c" || return 1; }; done; }
+            if checks > "$RUNNER_TEMP/test.log" 2>&1; then verdict=pass; else verdict=fail; fi
             tail -n 40 "$RUNNER_TEMP/test.log"
             echo "log=$(tail -n 30 "$RUNNER_TEMP/test.log" | tail -c 3000 | base64 -w0)" >> "$GITHUB_OUTPUT"
           fi

@@ -66,7 +66,7 @@ ask FACTORY_TRACKER "Where tickets live: github, jira, ado or none" "$t"
 settings=(FACTORY_AGENT FACTORY_MODEL FACTORY_TEST_CMD FACTORY_INSTALL_CMD FACTORY_TRACKER)
 # Advanced, not asked: a model per agent and the review fix rounds, from the environment
 # (`factory ui` settings) or kept from the saved file.
-for k in FACTORY_MODEL_BIG FACTORY_MODEL_CODE FACTORY_MODEL_REVIEW FACTORY_MODEL_SMALL FACTORY_MAX_FIX_ROUNDS FACTORY_HEARTBEAT_URL; do
+for k in FACTORY_DB FACTORY_DB_IMAGE FACTORY_SETUP_CMD FACTORY_CHECK_CMD FACTORY_E2E_CMD FACTORY_MODEL_BIG FACTORY_MODEL_CODE FACTORY_MODEL_REVIEW FACTORY_MODEL_SMALL FACTORY_MAX_FIX_ROUNDS FACTORY_HEARTBEAT_URL; do
   v="${!k:-$(saved "$k" .agent-factory.env)}"
   if [ -n "$v" ]; then printf -v "$k" '%s' "$v"; settings+=("$k"); fi
 done

@@ -156,6 +156,8 @@ Run, using the repo's own commands:
 
 1. The tests covering every changed file.
 2. Lint and type check, if the repo has them.
+3. The commands in `.factory/checks.md`: setup, then types and build, then
+   the browser tests. A refactor adds no migration; they must all stay green.
 3. The full test command, which must pass exactly as the baseline did.
 
 Confirm with `git diff --stat` that no existing test file changed. Record each

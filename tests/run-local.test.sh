@@ -56,7 +56,14 @@ echo "plan claude key=${ANTHROPIC_API_KEY-unset} base=${ANTHROPIC_BASE_URL-unset
 echo "Plan: change app.txt" > .factory/plan.md
 echo '{"type":"result","result":"Plan written","usage":{"input_tokens":1000,"cache_read_input_tokens":500,"output_tokens":20},"total_cost_usd":0.01}'
 EOF2
-chmod +x "$stub/gh" "$stub/opencode" "$stub/claude"
+# Fake container tools: docker is installed but its daemon is down; podman works and logs its calls.
+printf '#!/usr/bin/env bash\nexit 1\n' > "$stub/docker"
+cat > "$stub/podman" <<'EOF3'
+#!/usr/bin/env bash
+echo "$1 $2" >> "$CT_LOG"
+exit 0
+EOF3
+chmod +x "$stub/gh" "$stub/opencode" "$stub/claude" "$stub/docker" "$stub/podman"
 # No terminal here: plans are approved automatically unless a test answers through FACTORY_APPROVE_FILE.
 export PATH="$stub:$PATH" GITHUB_REPOSITORY=me/repo FACTORY_MODEL=openrouter/x/y GH_TOKEN=dummy-token FACTORY_YES=1
 export FACTORY_HOME="$(mktemp -d)"  # the log trail goes here, not to your own ~/.agent-factory
@@ -94,6 +101,18 @@ new_repo
 FACTORY_TEST_CMD='false' bash "$runlocal" 5 > "$t/out" 2>&1
 check "tests fail on the clean worktree -> needs-human, nothing pushed, work kept for a retry" \
   'grep -q "add-label factory:needs-human" "$GH_LOG" && ! pushed && grep -q "factory: kept for retry: plan code review docs" "$t/out"'
+new_repo
+FACTORY_SETUP_CMD="echo s >> $t/steps" FACTORY_CHECK_CMD="echo c >> $t/steps" FACTORY_TEST_CMD="echo t >> $t/steps" FACTORY_E2E_CMD='false' \
+  bash "$runlocal" 5 > "$t/out" 2>&1
+check "setup runs for the agent and again on the clean copy, then types/build, then tests, then browser tests" \
+  '[ "$(tr -d "\n" < "$t/steps")" = ssct ] && grep -q "running .false." "$t/out"'
+check "a failing browser test -> needs-human, nothing pushed" 'grep -q "add-label factory:needs-human" "$GH_LOG" && ! pushed'
+
+new_repo
+export CT_LOG="$t/ct.log"; : > "$CT_LOG"
+FACTORY_DB=postgres FACTORY_TEST_CMD='test -n "$DATABASE_URL"' bash "$runlocal" 5 > "$t/out" 2>&1
+check "FACTORY_DB=postgres -> docker is down, so podman runs two databases (agent, verify); DATABASE_URL reaches the tests; both removed; PR opened" \
+  'pushed && [ "$(grep -c "^run " "$CT_LOG")" -eq 2 ] && [ "$(grep -c "^rm -f" "$CT_LOG")" -ge 2 ] && ! grep -q "could not start" "$t/out"'
 # Someone fixes main meanwhile; the retry reruns only the tests, on the latest main.
 git clone -q "$t/origin.git" "$t/other" && (cd "$t/other" && git config user.email t@t && git config user.name t && git config core.autocrlf false &&
   echo fixed > main-fix.txt && git add main-fix.txt && git commit -q -m fix && git push -q origin main)

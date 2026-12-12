@@ -103,6 +103,9 @@ MODEL_CODE="${FACTORY_MODEL_CODE:-${FACTORY_MODEL:-}}"
 MODEL_DOCS="${FACTORY_MODEL_SMALL:-${FACTORY_MODEL:-}}"
 MODEL_REVIEW="${FACTORY_MODEL_REVIEW:-$MODEL_PLAN}"
 TEST_CMD="${FACTORY_TEST_CMD:-npm test}"
+# Optional, empty means skipped. Run in this order on a clean copy: setup (start the database and
+# apply migrations), check (types, build), test, e2e (real browser, e.g. `npx playwright test`).
+SETUP_CMD="${FACTORY_SETUP_CMD:-}"; CHECK_CMD="${FACTORY_CHECK_CMD:-}"; E2E_CMD="${FACTORY_E2E_CMD:-}"
 INSTALL_CMD="${FACTORY_INSTALL_CMD-}"
 if [ -z "${FACTORY_INSTALL_CMD+x}" ] && [ -f package-lock.json ]; then INSTALL_CMD="npm ci --ignore-scripts"; fi
 case "$AGENT" in opencode|claude|codex|antigravity) ;; *) die "FACTORY_AGENT must be opencode, claude, codex or antigravity, not '$AGENT'" ;; esac
@@ -153,13 +156,14 @@ git fetch -q origin "$default"
 base=$(git rev-parse FETCH_HEAD)
 
 work=$(mktemp -d)
-trees=()
+trees=(); dbs=()
 branch=""
 cleanup() {
   rc=$?
   cd "$root"
   # ${trees[@]+...}: bash 3.2 (macOS) treats an empty array as unset under set -u.
   for t in ${trees[@]+"${trees[@]}"}; do git worktree remove --force "$t" 2> /dev/null || true; done
+  for d in ${dbs[@]+"${dbs[@]}"}; do bash "$kit/scripts/db.sh" stop "$d" || true; done
   if [ -n "$branch" ]; then git branch -D "$branch" > /dev/null 2>&1 || true; fi  # pushed already, or never made
   if [ -s "$work/usage.jsonl" ]; then node "$kit/scripts/lib/usage.js" total "$work/usage.jsonl" || true; fi
   if [ -n "${ck:-}" ] && [ -s "$ck/done" ]; then echo "factory: kept for retry: $(tr '\n' ' ' < "$ck/done" | sed 's/ $//')"; fi
@@ -176,6 +180,19 @@ fresh() { # a clean worktree of the base commit; leaves the shell inside it
 install() {
   [ -z "$INSTALL_CMD" ] || bash -c "$INSTALL_CMD" ||
     die "the install command failed: $INSTALL_CMD (its output above says why). Fix it in Settings or with factory init"
+}
+
+db_up() { # name. With FACTORY_DB=postgres: a fresh PostgreSQL in docker or podman; DATABASE_URL points at it
+  [ "${FACTORY_DB:-}" = postgres ] || return 0
+  DATABASE_URL=$(bash "$kit/scripts/db.sh" start "$run_id-$1") || die "could not start the database: docker or podman must be installed and running"
+  export DATABASE_URL; dbs+=("$run_id-$1")
+  echo "factory: database for $1 is up"
+}
+checks() { # setup, check, test, e2e in order; stops at the first failure
+  local c
+  for c in "$SETUP_CMD" "$CHECK_CMD" "$TEST_CMD" "$E2E_CMD"; do
+    [ -z "$c" ] || { echo "factory: running '$c'"; bash -c "$c" || return 1; }
+  done
 }
 
 kind=bug; ref_line=""; prefix=""; work_item=""; report_src=none
@@ -260,6 +277,17 @@ checkpoint() { # step: saves the work so far, so a later run can retry from the 
   grep -qx "$1" "$ck/done" 2> /dev/null || echo "$1" >> "$ck/done"
 }
 install
+# Tell the agent which checks exist, and bring the database up so it can run them itself.
+{ echo "# Checks for this repo (run from the repo root)"
+  echo "- Setup (starts the database, applies migrations; run first, and again after adding a migration): ${SETUP_CMD:-none}"
+  echo "- Types and build: ${CHECK_CMD:-none}"
+  echo "- Tests: $TEST_CMD"
+  echo "- Browser tests (real browser): ${E2E_CMD:-none}"
+  [ -z "$SETUP_CMD" ] || echo "- Migrations: allowed. This repo has a setup command, so you may add one."
+} > .factory/checks.md
+db_up agent
+[ -z "$SETUP_CMD" ] || bash -c "$SETUP_CMD" ||
+  die "the setup command failed: $SETUP_CMD (its output above says why). Fix it in Settings or with factory init"
 
 # --- Optional UI kit: a design system's docs and lint rules, kept outside this repo ---
 # FACTORY_UI_KIT is the kit's package folder (it has agents/rules.md); with it unset, a copy installed
@@ -300,8 +328,8 @@ ui_lint_blocks() { # 0: blocking UI lint errors, written to .factory/findings.md
 }
 
 # Claude may run git reads, the JS tools, Python test runners and the program of your test command.
-test_prog=${TEST_CMD%% *}
-claude_tools="Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git stash:*),Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(python:*),Bash(python3:*),Bash(pytest:*),Bash($test_prog:*)"
+claude_tools="Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git stash:*),Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(python:*),Bash(python3:*),Bash(pytest:*)"
+for c in "$TEST_CMD" "$SETUP_CMD" "$CHECK_CMD" "$E2E_CMD"; do [ -z "$c" ] || claude_tools="$claude_tools,Bash(${c%% *}:*)"; done
 phase() { # name, model, [extra instructions]
   [ -s .factory/stop.md ] && return 0
   case " $phases " in *" $1 "*) ;; *) return 0 ;; esac
@@ -456,7 +484,9 @@ if [ ! -s .factory/stop.md ] && [ -s .factory/pr-title.txt ] && [ -n "$(git stat
   install
   echo "factory: rerunning '$TEST_CMD' on a clean worktree"
   beat running tests
-  if bash -c "$TEST_CMD" > "$work/test.log" 2>&1; then verdict=pass; else verdict=fail; fi
+  db_up verify  # an empty database, so every migration must apply from scratch
+  # A fresh checkout: the setup step applies every migration from scratch, so a bad one fails here.
+  if checks > "$work/test.log" 2>&1; then verdict=pass; else verdict=fail; fi
   tail -n 20 "$work/test.log"
 fi
 echo "factory: tests: $verdict"
@@ -466,7 +496,7 @@ if [ "$verdict" = pass ] && ui_lint_blocks; then cp .factory/findings.md "$work/
 fresh publish
 bash "$kit/scripts/apply.sh" "$work/out"
 if [ ! -s .factory/stop.md ] && [ "$verdict" = fail ]; then
-  { echo "The agent reported a result, but \`$TEST_CMD\` fails when rerun on a clean checkout, so no pull request was opened. Last lines:"
+  { echo "The agent reported a result, but the checks (setup, types and build, \`$TEST_CMD\`, browser tests) fail when rerun on a clean checkout, so no pull request was opened. Last lines:"
     echo; tail -n 30 "$work/test.log" | tail -c 3000 | sed 's/^/    /'; } > .factory/stop.md
 fi
 if [ ! -s .factory/stop.md ] && [ -s "$work/ui-fail.md" ]; then

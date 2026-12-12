@@ -136,8 +136,9 @@ first, including every edge case, and see them fail before the code exists.
 Stop if any of these is true. A human should handle it.
 
 - It would touch more than 8 files.
-- It needs a database migration, or a breaking change to a public API.
-  Adding to an API is fine; changing or removing is not.
+- It needs a database migration and `.factory/checks.md` lists no setup
+  command (with one, see "Migrations" below), or a breaking change to a
+  public API. Adding to an API is fine; changing or removing is not.
 - It changes CI or workflow files (`.github/`, `azure-pipelines.yml`,
   `bitbucket-pipelines.yml`), release or deploy config, or stored secrets
   and credentials.
@@ -213,6 +214,18 @@ Run, using the repo's own commands:
 1. The acceptance tests and the tests covering every changed file.
 2. Lint and type check, if the repo has them.
 3. The widest test scope that finishes in about 10 minutes.
+4. The commands in `.factory/checks.md`: setup first (again after any new
+   migration), then types and build, then the browser tests. If the feature
+   changes what a user sees or an end-to-end flow, add or update a browser
+   test for it, and see it fail before the code and pass after.
+
+**Migrations.** When `.factory/checks.md` lists a setup command, a migration
+is allowed. Use the repo's own migration tool and naming; add a new migration
+file, never edit one that already exists. Make it safe on existing data: add
+columns as nullable or with a default, backfill in the migration, and say how
+to undo it. Run setup to apply it, and write a test that uses the new schema.
+The PR body gets a `## Migration` section: what changes, the undo steps, and
+whether it locks or rewrites a large table.
 
 Record each command and its result. Every result must come from a run
 **after your last change**. The workflow reruns the tests itself before

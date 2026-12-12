@@ -231,6 +231,20 @@ You need admin rights on the repo.
    | Variable | `FACTORY_TEST_CMD` | your test command, e.g. `pytest`. Default `npm test` |
    | Secret | `OPENROUTER_API_KEY` | or `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` for the other agents |
 
+   Optional, for apps with a database and a UI. Before any pull request, a
+   clean copy runs these in order, and all must pass: setup, types and build,
+   tests, browser tests. Empty means skipped.
+
+   | Variable | Example |
+   |---|---|
+   | `FACTORY_DB` | `postgres`, for `factory run` on your machine: a throwaway PostgreSQL in docker or podman, whichever works, its address in `$DATABASE_URL`. (In GitHub Actions a PostgreSQL service is always started, image `FACTORY_DB_IMAGE`, and this is not needed) |
+   | `FACTORY_SETUP_CMD` | `npm run db:migrate`. Runs first on an empty database, so every migration must apply from scratch. Setting it also lets the agent add migrations |
+   | `FACTORY_CHECK_CMD` | `npx tsc --noEmit && npm run build` |
+   | `FACTORY_E2E_CMD` | `npx playwright install chromium && npx playwright test` (let Playwright's `webServer` start the app) |
+
+   The setup command must not write tracked files: the agent runs it too, and
+   anything it leaves would end up in the pull request.
+
    Set a spending limit on the API key: it is the one secret the agent sees.
    For other models, free models, or your own GPU server, see the
    [README](README.md#open-source-models).

@@ -145,7 +145,8 @@ Stop if any of these is true. A human should handle it.
 
 - The fix would touch more than 5 files.
 - It needs a new dependency, a public API or contract change, or a database
-  migration.
+  migration while `.factory/checks.md` lists no setup command. With one, a
+  migration is allowed: see "Migrations" in the verify step.
 - It changes CI or workflow files (`.github/`, `azure-pipelines.yml`,
   `bitbucket-pipelines.yml`), release or deploy config, or stored secrets
   and credentials.
@@ -185,6 +186,14 @@ fix in 3 attempts:
 
 1. The test files covering every file you changed.
 2. Lint and type check, if the repo has them.
+3. The commands in `.factory/checks.md`: setup first (again after any new
+   migration), then types and build, then the browser tests. If the bug is in
+   what a user sees, add a browser test that reproduces it.
+
+**Migrations.** Only when `.factory/checks.md` lists a setup command: use the
+repo's migration tool, add a new migration file (never edit an existing one),
+make it safe on existing data, run setup to apply it, and test it. The PR body
+gets a `## Migration` section: what changes and how to undo it.
 3. The widest test scope that finishes in about 10 minutes.
 
 Then the **revert check**, which proves the new test really tests the bug:

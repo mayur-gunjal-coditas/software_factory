@@ -24,7 +24,9 @@ ones send the change back to the builder.
 2. Run three reviews. If you can start subagents, run them in parallel; if
    not, do them one after another yourself, reading each agent file first
    (they are in the plugin's `agents/` folder, next to `skills/`):
-   - **code:** the `merge-reviewer` agent.
+   - **code:** the `merge-reviewer` agent. It also holds the rules for a
+     diff that adds a database migration; a failure there is a blocking
+     finding like any other.
    - **security:** the `security-reviewer` agent.
    - **ux:** the `ux-reviewer` agent, only if the diff changes user-facing
      files (pages, components, templates, styles, user-visible messages or

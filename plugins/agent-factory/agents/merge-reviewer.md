@@ -81,6 +81,31 @@ otherwise MEDIUM.
   user's data), and secrets are compared in constant time and never logged.
   Any gap here is HIGH, or CRITICAL if it lets someone in.
 
+## Migration Checks
+
+When the diff adds or changes a database migration (a file in the repo's
+migrations folder, or schema changes in an ORM or SQL file):
+
+- **CRITICAL:** it edits or deletes a migration that already exists (it has
+  run elsewhere; the change needs a new migration), or it drops or rewrites
+  a column, table or data that the code still reads, with no copy first.
+- **HIGH:** it is not safe on existing rows: a new `NOT NULL` column with no
+  default or backfill, a type change that can fail or truncate data, or a
+  constraint or unique index added without checking the data already there.
+- **HIGH:** no undo (a down migration, or the undo steps in the PR's
+  `## Migration` section), or no test that uses the new schema.
+- **HIGH:** the code and the migration disagree (a column or table the code
+  uses that no migration creates, or the reverse), or the code only works
+  after the migration but the old code breaks on the new schema, so a deploy
+  cannot be done in either order.
+- **MEDIUM:** it locks or rewrites a large table (an index built without
+  `CONCURRENTLY` on PostgreSQL, a column default that rewrites every row) and
+  the PR does not say so.
+
+Check that `.factory/evidence.md` shows the setup command (the one that
+applies migrations) run after the last migration change. Without that, the
+migration is unproven: HIGH.
+
 ## Output
 
 ```markdown
