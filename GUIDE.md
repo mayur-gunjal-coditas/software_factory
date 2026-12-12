@@ -1,5 +1,8 @@
 # Developer guide: using agent-factory
 
+> New here, or not a developer? Read [START-HERE.md](START-HERE.md) first. It
+> explains the same thing in plain words.
+
 agent-factory turns a ticket or a requirement into pull requests. A coding
 agent fixes the bug, refactors the code, or builds a feature you approved,
 proves it with tests, checks its own work, and opens a PR. You review and
