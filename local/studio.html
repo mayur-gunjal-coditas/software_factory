@@ -628,7 +628,8 @@ function settingsView() {
   if (tracker === 'jira') fields.push({ k: 'FACTORY_JIRA_URL', label: 'Jira address', ph: 'https://yourcompany.atlassian.net' }, { k: 'FACTORY_JIRA_PROJECT', label: 'Jira project key', ph: 'PROJ' }, { k: 'JIRA_EMAIL', label: 'Jira email', secret: true }, { k: 'JIRA_API_TOKEN', label: 'Jira API token', secret: true });
   if (tracker === 'ado') fields.push({ k: 'FACTORY_ADO_ORG', label: 'Azure DevOps organization' }, { k: 'FACTORY_ADO_PROJECT', label: 'Azure DevOps project' });
   if (tracker === 'ado' || p.host === 'azure') fields.push({ k: 'AZURE_DEVOPS_PAT', label: 'Azure DevOps token', hint: 'Work Items and Code: read & write', secret: true });
-  fields.push({ k: 'FACTORY_HEARTBEAT_URL', label: 'Heartbeat URL', hint: 'optional: each run posts its state here (start, every step, every 30 s, end)', ph: 'https://…' },
+  fields.push({ k: 'FACTORY_UI_KIT', label: 'UI kit folder', hint: 'optional: the design system’s package folder; agents follow its docs for any screen, and its lint rules are checked. Saved on this computer only.', ph: 'folder that contains agents/rules.md', full: true },
+    { k: 'FACTORY_HEARTBEAT_URL', label: 'Heartbeat URL', hint: 'optional: each run posts its state here (start, every step, every 30 s, end)', ph: 'https://…' },
     { k: 'HEARTBEAT_TOKEN', label: 'Heartbeat token', hint: 'optional: sent as Bearer', secret: true });
   if (p.host === 'bitbucket') fields.push({ k: 'BITBUCKET_USER', label: 'Bitbucket login email', secret: true }, { k: 'BITBUCKET_TOKEN', label: 'Bitbucket API token', secret: true });
   const { form, inputs } = settingsForm(fields, 'Settings go to .agent-factory.env in the repo (no secrets; commit it). Keys and tokens stay on this computer in ~/.agent-factory/credentials.', 'Save settings');

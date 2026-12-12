@@ -68,6 +68,7 @@ function projectInfo(root) {
   const settings = {};
   for (const k of SETTINGS) if (saved[k] !== undefined) settings[k] = saved[k];
   const creds = readKv(CREDS);
+  if (creds.FACTORY_UI_KIT) settings.FACTORY_UI_KIT = creds.FACTORY_UI_KIT; // a path on this computer: kept with the keys, not in the repo file
   const secretsSet = {}; // only whether each is set: secret values never leave this process
   const secretsFrom = {}; // 'env' wins over 'saved' in a run, as in run-local.sh
   for (const k of SECRETS) { secretsSet[k] = Boolean(creds[k] || process.env[k]); if (secretsSet[k]) secretsFrom[k] = process.env[k] ? 'env' : 'saved'; }
@@ -212,6 +213,14 @@ async function post(req, res, route) {
   if (typeof b.project !== 'number' || !project) return json(res, 400, { message: 'Pick a project first.' });
   let r;
   if (route === 'setup') {
+    if (b.FACTORY_UI_KIT !== undefined) { // the UI kit's folder: saved on this computer only; empty removes it
+      const v = oneLine(b.FACTORY_UI_KIT);
+      if (v === null) return json(res, 400, { message: 'The UI kit folder must be one line.' });
+      if (v && !fs.existsSync(path.join(v, 'agents', 'rules.md'))) return json(res, 400, { message: 'That folder has no agents/rules.md. Choose the UI kit\'s package folder.' });
+      const kept = fs.existsSync(CREDS) ? fs.readFileSync(CREDS, 'utf8').split(/\r?\n/).filter((l) => l && !l.startsWith('FACTORY_UI_KIT=')) : [];
+      if (v) kept.push('FACTORY_UI_KIT=' + v);
+      fs.writeFileSync(CREDS, kept.join('\n') + (kept.length ? '\n' : ''), { mode: 0o600 });
+    }
     const env = { FACTORY_YES: '1' };
     for (const k of [...SETTINGS, ...SECRETS]) {
       if (b[k] === undefined || b[k] === '') continue; // empty keeps the saved value, as in `factory init`

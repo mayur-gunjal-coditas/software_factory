@@ -24,7 +24,21 @@ agent. Judge it against the project's own conventions, not your taste.
      one-off styles, spacing or colours.
    - **Messages and API errors:** clear, specific, no internal details or
      stack traces; status codes match the outcome.
-4. Report with the merge-reviewer's bar: exact file and line, what the user
+4. **A UI kit is present** if `.factory/ui-kit/agents/rules.md` exists. Then
+   it replaces your own taste entirely. Read `rules.md` and `global.md`, and
+   the plan's `### UI` section, and check each changed screen:
+   - every component and prop used is in the kit's docs (open the doc;
+     a name you cannot find there is a HIGH finding);
+   - no `className`, `style`, `asChild`, `render`, raw colour value or own
+     `gap` on a kit component, and no other UI or icon library;
+   - the overlay (dialog or drawer), icon weights and layout follow the
+     kit's rules;
+   - the screen has the loading, empty and error states and the exact text
+     the plan's UI section lists.
+
+   The factory has already linted the files for the mechanical rules, so
+   spend your time on the rest. A kit violation is HIGH.
+5. Report with the merge-reviewer's bar: exact file and line, what the user
    hits, and why.
 
 ## Output

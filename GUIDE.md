@@ -97,6 +97,30 @@ ends: `{"run", "ticket", "repo", "step", "status", "time"}`, plus `pr` and
 `exit` when known. A **Heartbeat token** is sent as `Authorization: Bearer`.
 A failed post never stops the run.
 
+**UI work with your design system (optional).** If your team has a UI kit
+(a component library with docs written for AI agents, in an `agents/` folder
+with a `rules.md`), tell the factory where it is: **UI kit folder** in
+Settings, or `FACTORY_UI_KIT=<folder>` in your environment or
+`~/.agent-factory/credentials`. A copy installed in your repo's
+`node_modules` is found without any setting. Then, for any ticket that changes
+what a user sees (back-end-only tickets are unaffected):
+
+- the plan gets a `### UI` section: each screen, the components it uses (only
+  names from the kit's index), dialog or drawer, the loading, empty and error
+  states, and the exact text;
+- the builder opens each component's doc and copies its example instead of
+  writing UI from memory;
+- before the reviewers run, the changed `.jsx` and `.tsx` files are linted
+  with the kit's own ESLint rules; an error goes straight back to the builder.
+  The lint tools (eslint 9, typescript-eslint) install once into
+  `~/.agent-factory/ui-lint`, so you need internet once, and your repo needs no
+  lint setup. The same lint runs again on the clean checkout before a PR opens;
+- the UX reviewer checks the screens against the kit's rules.
+
+The kit stays on your computer: it is never copied into your repo or a PR.
+A kit from a private npm registry needs your token in `~/.npmrc`; add it
+yourself, the factory never reads it.
+
 **API keys are optional.** With no key (or an empty one), the agent uses its
 own login: for Claude Code, the account you signed in with by running
 `claude`. A saved key wins over that login; **Remove saved key** in Settings

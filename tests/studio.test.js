@@ -115,6 +115,23 @@ function startConsole(cwd, env) {
     assert.strictEqual(JSON.parse(s).projects[0].secretsFrom.ANTHROPIC_API_KEY, 'saved');
   });
 
+  await test('UI kit folder: must hold agents/rules.md; saved on this computer only, not in the repo file; empty removes it', async () => {
+    const kitDir = path.join(dir, 'ui-kit');
+    fs.mkdirSync(path.join(kitDir, 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(kitDir, 'agents', 'rules.md'), 'rules');
+    assert.strictEqual((await post(port, '/api/setup', { project: 0, FACTORY_UI_KIT: path.join(dir, 'nowhere') })).status, 400);
+    const r = await post(port, '/api/setup', { project: 0, FACTORY_UI_KIT: kitDir });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual((await waitRun(r.body.run)).exit, 0);
+    assert.match(fs.readFileSync(path.join(home, 'credentials'), 'utf8'), new RegExp('^FACTORY_UI_KIT=' + kitDir.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') + '$', 'm'));
+    assert.doesNotMatch(fs.readFileSync(path.join(a, '.agent-factory.env'), 'utf8'), /UI_KIT/);
+    const s = await fetch(`http://127.0.0.1:${port}/api/state`).then((x) => x.json());
+    assert.strictEqual(s.projects[0].settings.FACTORY_UI_KIT, kitDir);
+    const c = await post(port, '/api/setup', { project: 0, FACTORY_UI_KIT: '' });
+    assert.strictEqual((await waitRun(c.body.run)).exit, 0);
+    assert.doesNotMatch(fs.readFileSync(path.join(home, 'credentials'), 'utf8'), /FACTORY_UI_KIT/);
+  });
+
   await test('remove saved key: only known keys; the key is gone from credentials and shown as not set', async () => {
     assert.strictEqual((await post(port, '/api/forget-key', { key: 'PATH' })).status, 400);
     assert.strictEqual((await post(port, '/api/forget-key', { key: 'ANTHROPIC_API_KEY' })).status, 200);

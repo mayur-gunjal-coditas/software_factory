@@ -30,7 +30,7 @@ cat > "$stub/opencode" <<'EOF'
 #!/usr/bin/env bash
 prompt="${@: -1}"
 phase=$(printf '%s' "$prompt" | sed -n 's/.*Run only the \([a-z]*\) phase.*/\1/p')
-echo "$phase token=${GH_TOKEN:-none} skill=$(printf '%s' "$prompt" | sed -n 's|.*skills/\([a-z-]*\)/SKILL.md.*|\1|p') plan=$(grep -v '^$' .factory/plan.md 2>/dev/null | tail -n 1) answers=$(grep -q '^## Answers' .factory/issue.md && echo yes) change=$(grep -q '^## Change request' .factory/issue.md && echo yes)" >> "$AGENT_LOG"
+echo "$phase token=${GH_TOKEN:-none} skill=$(printf '%s' "$prompt" | grep -o 'skills/[a-z-]*/SKILL.md' | head -n 1 | sed 's|skills/\(.*\)/SKILL.md|\1|') ui=$(printf '%s' "$prompt" | grep -q 'UI kit is at' && [ -f .factory/ui-kit/agents/rules.md ] && echo yes)$([ -e .factory/ui-kit/agents/huge.md ] && echo BIG) plan=$(grep -v '^$' .factory/plan.md 2>/dev/null | tail -n 1) answers=$(grep -q '^## Answers' .factory/issue.md && echo yes) change=$(grep -q '^## Change request' .factory/issue.md && echo yes)" >> "$AGENT_LOG"
 # STUB_CHANGE_AT=code: a person changes the ticket from factory ui while that phase runs (once).
 if [ "$phase" = "${STUB_CHANGE_AT:-}" ] && [ ! -e "$AGENT_LOG.changed" ]; then echo "Also cap resends at 5" > "$FACTORY_CHANGE_FILE"; touch "$AGENT_LOG.changed"; fi
 grep -q "rate limit" .factory/issue.md && echo "saw-requirement" >> "$AGENT_LOG"
@@ -40,7 +40,10 @@ case "$phase" in
     if [ -n "$n" ] && [ "$n" -gt 0 ]; then printf 'Blocking: %s\n\n- [HIGH] [security] OTP compared with ==: app.txt:1. Fix: constant time\n' "$n" > .factory/findings.md
     elif [ -n "$n" ]; then printf 'Blocking: 0\n\nNo findings.\n' > .factory/findings.md; fi ;;
   plan) echo "Plan: change app.txt" > .factory/plan.md ;;
-  code) echo two > app.txt ;;
+  code) echo two > app.txt
+    if [ -n "${STUB_UI:-}" ]; then  # a screen file: the first code run breaks a kit rule, the fix round repairs it
+      mkdir -p src; if [ "$(grep -c '^code' "$AGENT_LOG")" -le 1 ]; then echo '<Button className="x" />' > src/App.tsx; else echo '<Button />' > src/App.tsx; fi
+    fi ;;
   docs) echo "fix: two" > .factory/pr-title.txt; echo "## Defect" > .factory/pr-body.md ;;
 esac
 EOF
@@ -286,6 +289,45 @@ check "PR open -> not merged without a yes; says how to merge" \
 bash "$root/scripts/merge.sh" https://github.com/me/repo/pull/7 > "$t/m.out" 2>&1
 check "factory merge -> squash-merges that GitHub PR" 'grep -q "^pr merge https://github.com/me/repo/pull/7 --squash" "$GH_LOG" && grep -q "factory: merged" "$t/m.out"'
 check "factory merge -> refuses anything but a GitHub PR URL" '! bash "$root/scripts/merge.sh" "https://evil.example/x; rm -rf /" > /dev/null 2>&1'
+
+echo "UI kit"
+mk_kit() { # a small stand-in for a design system's package folder (the real one is never in this repo)
+  kitdir=$(mktemp -d); mkdir -p "$kitdir/agents/components" "$kitdir/eslint"
+  echo rules > "$kitdir/agents/rules.md"; echo global > "$kitdir/agents/global.md"; echo index > "$kitdir/agents/components/index.md"
+  head -c 300000 /dev/zero | tr '\0' x > "$kitdir/agents/huge.md"
+  echo '{"name":"@acme/sunset-ui"}' > "$kitdir/package.json"; echo 'export default { configs: { recommended: {} } }' > "$kitdir/eslint/index.js"
+}
+# A fake eslint: reports an error for every file that contains className=, in ESLint's JSON format.
+fake_eslint=$(mktemp -d)/eslint.js
+cat > "$fake_eslint" <<'EOF'
+const fs = require("fs"), path = require("path");
+const files = process.argv.slice(process.argv.indexOf("--") + 1);
+const out = files.map((f) => ({ filePath: path.resolve(f), messages: fs.readFileSync(f, "utf8").includes("className=")
+  ? [{ ruleId: "sunset/no-seal-bypass", severity: 2, line: 1, message: "className on Button: Sunset components can't be restyled." }] : [] }));
+console.log(JSON.stringify(out)); process.exit(out.some((o) => o.messages.length) ? 1 : 0);
+EOF
+mk_kit
+new_repo
+FACTORY_UI_KIT="$kitdir" FACTORY_UI_LINT_ESLINT="$fake_eslint" STUB_UI=1 FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
+check "UI kit set -> its docs reach the agent (the one-file copy of every doc does not), and the prompt points at the design-ui skill" \
+  'grep -q "^plan .* ui=yes " "$AGENT_LOG" && ! grep -q "ui=yesBIG" "$AGENT_LOG" && grep -q "factory: UI kit: $kitdir" "$t/out"'
+check "UI lint error -> the reviewers wait, the builder fixes it, then review, docs and the PR follow" \
+  '[ "$(cut -d" " -f1 "$AGENT_LOG" | tr "\n" " ")" = "plan code code review docs " ] && grep -q "UI lint: 1 blocking" "$t/out" &&
+   grep -q "sunset/no-seal-bypass" "$t/out" && pushed && [ "$(remote show factory/issue-5:src/App.tsx)" = "<Button />" ]'
+check "UI kit docs never reach the pull request" '! remote ls-tree -r --name-only factory/issue-5 | grep -q "ui-kit"'
+
+new_repo
+FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
+check "no UI kit -> the agent is not told about one, and nothing about it is printed" '! grep -q "ui=yes" "$AGENT_LOG" && ! grep -q "UI kit" "$t/out"'
+
+new_repo
+FACTORY_UI_KIT="$t/nowhere" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1 && status=0 || status=$?
+check "UI kit folder without agents/rules.md -> clear error, no agent run" \
+  '[ "$status" != 0 ] && grep -q "has no agents/rules.md" "$t/out" && [ ! -s "$AGENT_LOG" ]'
+
+new_repo
+FACTORY_INSTALL_CMD="mkdir -p node_modules/@acme && cp -R $kitdir node_modules/@acme/sunset-ui" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
+check "UI kit installed in the repo's node_modules -> found without any setting" 'grep -q "^plan .* ui=yes " "$AGENT_LOG" && grep -q "factory: UI kit: " "$t/out"'
 
 echo "init.sh"
 new_repo

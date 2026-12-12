@@ -261,6 +261,44 @@ checkpoint() { # step: saves the work so far, so a later run can retry from the 
 }
 install
 
+# --- Optional UI kit: a design system's docs and lint rules, kept outside this repo ---
+# FACTORY_UI_KIT is the kit's package folder (it has agents/rules.md); with it unset, a copy installed
+# in this repo's node_modules is used. Agents follow its docs for any user-facing part of a ticket.
+ui_kit=""
+if [ -n "${FACTORY_UI_KIT:-}" ]; then
+  ui_kit="$FACTORY_UI_KIT"
+  if command -v cygpath > /dev/null; then ui_kit=$(cygpath -u "$ui_kit" 2> /dev/null || echo "$ui_kit"); fi
+  [ -f "$ui_kit/agents/rules.md" ] || die "FACTORY_UI_KIT=$FACTORY_UI_KIT has no agents/rules.md: point it at the UI kit's package folder"
+else
+  for d in node_modules/@*/sunset-ui node_modules/sunset-ui; do
+    if [ -f "$d/agents/rules.md" ]; then ui_kit="$PWD/$d"; break; fi
+  done
+fi
+if [ -n "$ui_kit" ]; then
+  mkdir -p "$work/ui-kit/eslint"
+  cp -R "$ui_kit/agents" "$work/ui-kit/agents"
+  # The one-file copy of every doc is far too big for a model's context.
+  find "$work/ui-kit/agents" -maxdepth 1 -type f -size +200k -delete
+  for f in package.json README.md tokens.md; do if [ -f "$ui_kit/$f" ]; then cp "$ui_kit/$f" "$work/ui-kit/$f"; fi; done
+  if [ -f "$ui_kit/eslint/index.js" ]; then cp "$ui_kit/eslint/index.js" "$work/ui-kit/eslint/index.js"; fi
+  cp -R "$work/ui-kit" .factory/ui-kit
+  echo "factory: UI kit: $ui_kit (used for the user-facing part of a ticket)"
+fi
+ui_files() { git status --porcelain --untracked-files=all | cut -c4- | grep -E '\.(jsx|tsx)$' || true; }
+ui_lint_blocks() { # 0: blocking UI lint errors, written to .factory/findings.md; 1: none, nothing to lint, or lint unavailable
+  [ -n "$ui_kit" ] || return 1
+  local files=() f rc=0 n
+  while IFS= read -r f; do [ -z "$f" ] || files+=("$f"); done < <(ui_files)
+  [ "${#files[@]}" -gt 0 ] || return 1
+  node "$kit/scripts/lib/ui-lint.js" "$work/ui-kit" "$PWD" "${files[@]}" > "$work/ui-lint.out" 2>&1 || rc=$?
+  sed 's/^/  | /' "$work/ui-lint.out"
+  [ "$rc" -eq 1 ] || return 1
+  n=$(grep -c '^- \[HIGH\]' "$work/ui-lint.out" || true)
+  mkdir -p .factory
+  { echo "Blocking: $n"; echo; grep '^- \[' "$work/ui-lint.out"; } > .factory/findings.md
+  echo "factory: UI lint: $n blocking"
+}
+
 # Claude may run git reads, the JS tools, Python test runners and the program of your test command.
 test_prog=${TEST_CMD%% *}
 claude_tools="Skill,Agent,Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git stash:*),Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(python:*),Bash(python3:*),Bash(pytest:*),Bash($test_prog:*)"
@@ -268,6 +306,7 @@ phase() { # name, model, [extra instructions]
   [ -s .factory/stop.md ] && return 0
   case " $phases " in *" $1 "*) ;; *) return 0 ;; esac
   local s="$skill" run="Run only the $1 phase. ${3:-}"
+  if [ -d .factory/ui-kit ]; then run="A UI kit is at .factory/ui-kit. If this ticket adds or changes anything a user sees (a screen, component, form or message), also read .factory/kit/plugins/agent-factory/skills/design-ui/SKILL.md and follow it; a ticket that changes only back-end code ignores the UI kit. $run"; fi
   [ "$1" = review ] && s=review  # the review is its own skill, run by a fresh agent session
   local prompt="Read .factory/kit/plugins/agent-factory/skills/$s/SKILL.md and follow it exactly. The ticket text is in .factory/issue.md. Agent files (merge-reviewer, security-reviewer, ux-reviewer) are in .factory/kit/plugins/agent-factory/agents/: when a step names one, read it and do that review yourself. Never report a result you did not see in command output. $run"
   echo "factory: $1 phase on ${2:-default model}"
@@ -360,7 +399,8 @@ if [[ " $phases " == *" review "* ]] && [ ! -s .factory/stop.md ]; then
   round=0; prev=""
   while :; do
     rm -f .factory/findings.md
-    phase review "$MODEL_REVIEW"
+    if ui_lint_blocks; then echo "factory: review: the UI kit's lint found blocking problems, so the reviewers wait until the builder has fixed them"
+    else phase review "$MODEL_REVIEW"; fi
     if changed; then rev=$((rev + 1)); continue 2; fi
     if [ ! -s .factory/findings.md ]; then echo "factory: review: the reviewer wrote no findings file; continuing without it"; break; fi
     blocking=$(sed -n 's/^Blocking: *\([0-9][0-9]*\).*/\1/p' .factory/findings.md | head -n 1)
@@ -411,6 +451,7 @@ if [ ! -s .factory/stop.md ] && [ -s .factory/pr-title.txt ] && [ -n "$(git stat
   tail -n 20 "$work/test.log"
 fi
 echo "factory: tests: $verdict"
+if [ "$verdict" = pass ] && ui_lint_blocks; then cp .factory/findings.md "$work/ui-fail.md"; fi
 
 # --- Publish, from another clean worktree, so test leftovers are never committed ---
 fresh publish
@@ -418,6 +459,9 @@ bash "$kit/scripts/apply.sh" "$work/out"
 if [ ! -s .factory/stop.md ] && [ "$verdict" = fail ]; then
   { echo "The agent reported a result, but \`$TEST_CMD\` fails when rerun on a clean checkout, so no pull request was opened. Last lines:"
     echo; tail -n 30 "$work/test.log" | tail -c 3000 | sed 's/^/    /'; } > .factory/stop.md
+fi
+if [ ! -s .factory/stop.md ] && [ -s "$work/ui-fail.md" ]; then
+  { echo "The agent reported its UI as done, but the UI kit's lint fails on a clean checkout, so no pull request was opened."; echo; cat "$work/ui-fail.md"; } > .factory/stop.md
 fi
 if [ -s .factory/stop.md ]; then echo "factory: handed back to a person:"; sed 's/^/  | /' .factory/stop.md; fi
 FACTORY_MODEL="$MODEL_CODE"

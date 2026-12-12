@@ -28,6 +28,10 @@ factory run "add rate limiting to resend"     # a sentence: same as a doc
 Every run writes a plan first (with test cases, edge cases and open
 questions) and waits: approve it, answer the questions to get a revised plan,
 or reject it. Only then does it build, review, test and open the PR.
+Building screens? Point the factory at your design system's folder (Settings,
+**UI kit folder**): agents then build UI from its docs, and its lint rules
+are checked on every run. See the guide, "UI work with your design system".
+
 Already have a plan? `factory run --plan plan.md 42` (or choose the file in
 `factory ui`) skips the planner and builds from your plan.
 
