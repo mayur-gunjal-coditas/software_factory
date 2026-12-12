@@ -309,16 +309,25 @@ phase() { # name, model, [extra instructions]
   if [ -d .factory/ui-kit ]; then run="A UI kit is at .factory/ui-kit. If this ticket adds or changes anything a user sees (a screen, component, form or message), also read .factory/kit/plugins/agent-factory/skills/design-ui/SKILL.md and follow it; a ticket that changes only back-end code ignores the UI kit. $run"; fi
   [ "$1" = review ] && s=review  # the review is its own skill, run by a fresh agent session
   local prompt="Read .factory/kit/plugins/agent-factory/skills/$s/SKILL.md and follow it exactly. The ticket text is in .factory/issue.md. Agent files (merge-reviewer, security-reviewer, ux-reviewer) are in .factory/kit/plugins/agent-factory/agents/: when a step names one, read it and do that review yourself. Never report a result you did not see in command output. $run"
-  echo "factory: $1 phase on ${2:-default model}"
+  # A model set up under Settings > LLM configuration (llm:<provider>/<model>) brings its own address
+  # and key: they are set for this agent only, so nothing has to be exported by hand.
+  local mdl="$2" llm_env=()
+  if [[ "$2" == llm:* ]]; then
+    if ! mdl=$(node "$kit/scripts/lib/llm.js" model "$AGENT" "$2" 2>&1); then
+      echo "factory: $mdl"; mkdir -p .factory; echo "$mdl" > .factory/stop.md; return 0
+    fi
+    mapfile -d '' -t llm_env < <(node "$kit/scripts/lib/llm.js" env "$AGENT" "$2")
+  fi
+  echo "factory: $1 phase on ${mdl:-default model}"
   beat running "$1"
   # No GitHub token in the agent's environment; it hands off through .factory/ files as in Actions.
   case "$AGENT" in
-    opencode) env -u GH_TOKEN -u GITHUB_TOKEN opencode run --model "$2" --agent build --auto "$prompt" ;;
+    opencode) env -u GH_TOKEN -u GITHUB_TOKEN ${llm_env[@]+"${llm_env[@]}"} opencode run --model "$mdl" --agent build --auto "$prompt" ;;
     claude)
       local st=0
-      env -u GH_TOKEN -u GITHUB_TOKEN claude -p "Use the $s skill from the agent-factory plugin. The ticket text is in .factory/issue.md. Use the plugin's reviewer subagents where a step names them. $run" \
+      env -u GH_TOKEN -u GITHUB_TOKEN ${llm_env[@]+"${llm_env[@]}"} claude -p "Use the $s skill from the agent-factory plugin. The ticket text is in .factory/issue.md. Use the plugin's reviewer subagents where a step names them. $run" \
         --plugin-dir .factory/kit/plugins/agent-factory --permission-mode dontAsk --allowedTools "$claude_tools" \
-        --max-turns 80 --no-session-persistence --output-format json ${2:+--model "$2"} > "$work/phase.json" || st=$?
+        --max-turns 80 --no-session-persistence --output-format json ${mdl:+--model "$mdl"} > "$work/phase.json" || st=$?
       node "$kit/scripts/lib/usage.js" record "$1" "$work/usage.jsonl" < "$work/phase.json"
       if [ "$st" != 0 ] && grep -qiE 'invalid api key|authentication_error|not logged in|please run /login' "$work/phase.json"; then
         if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
@@ -329,8 +338,8 @@ phase() { # name, model, [extra instructions]
         echo "factory: $msg"; echo "$msg" > .factory/stop.md
       fi
       (exit "$st") ;;
-    codex) env -u GH_TOKEN -u GITHUB_TOKEN codex exec --full-auto ${2:+-m "$2"} "$prompt" ;;
-    antigravity) env -u GH_TOKEN -u GITHUB_TOKEN agy -p "$prompt" ${2:+--model "$2"} --dangerously-skip-permissions --print-timeout 20m ;;
+    codex) env -u GH_TOKEN -u GITHUB_TOKEN ${llm_env[@]+"${llm_env[@]}"} codex exec --full-auto ${mdl:+-m "$mdl"} "$prompt" ;;
+    antigravity) env -u GH_TOKEN -u GITHUB_TOKEN agy -p "$prompt" ${mdl:+--model "$mdl"} --dangerously-skip-permissions --print-timeout 20m ;;
   esac || echo "factory: the $1 phase exited with an error" >&2
   [ "$AGENT" = claude ] || echo "factory: usage $1: not measured for this agent"
 }
@@ -464,9 +473,10 @@ if [ ! -s .factory/stop.md ] && [ -s "$work/ui-fail.md" ]; then
   { echo "The agent reported its UI as done, but the UI kit's lint fails on a clean checkout, so no pull request was opened."; echo; cat "$work/ui-fail.md"; } > .factory/stop.md
 fi
 if [ -s .factory/stop.md ]; then echo "factory: handed back to a person:"; sed 's/^/  | /' .factory/stop.md; fi
-FACTORY_MODEL="$MODEL_CODE"
+mlabel() { if [[ "$1" == llm:* ]]; then node "$kit/scripts/lib/llm.js" label "$1" 2> /dev/null || echo "$1"; else echo "$1"; fi; }
+FACTORY_MODEL="$(mlabel "$MODEL_CODE")"
 if [ "$MODEL_PLAN" != "$MODEL_CODE" ] || [ "$MODEL_DOCS" != "$MODEL_CODE" ]; then
-  FACTORY_MODEL="plan ${MODEL_PLAN:-default}, code ${MODEL_CODE:-default}, docs ${MODEL_DOCS:-default}"
+  FACTORY_MODEL="plan $(mlabel "${MODEL_PLAN:-default}"), code $(mlabel "${MODEL_CODE:-default}"), docs $(mlabel "${MODEL_DOCS:-default}")"
 fi
 FACTORY_MODEL="$FACTORY_MODEL" FACTORY_KIND="$kind" FACTORY_SOURCE="$report_src" \
   FACTORY_BRANCH="$branch" FACTORY_REF_LINE="$ref_line" FACTORY_TITLE_PREFIX="$prefix" \

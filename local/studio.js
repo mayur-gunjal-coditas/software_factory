@@ -10,6 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync, execFile } = require('child_process');
+const LLM = require('../scripts/lib/llm.js'); // providers and models; the same file run-local.sh reads
 
 const KIT = path.join(__dirname, '..');
 const BASH = process.env.FACTORY_BASH || 'bash';
@@ -24,6 +25,7 @@ const SETTINGS = ['FACTORY_AGENT', 'FACTORY_MODEL', 'FACTORY_TEST_CMD', 'FACTORY
   'FACTORY_HEARTBEAT_URL'];
 const SECRETS = ['JIRA_EMAIL', 'JIRA_API_TOKEN', 'AZURE_DEVOPS_PAT', 'BITBUCKET_USER', 'BITBUCKET_TOKEN',
   'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'HEARTBEAT_TOKEN'];
+const MODEL_KEYS = ['FACTORY_MODEL', 'FACTORY_MODEL_BIG', 'FACTORY_MODEL_CODE', 'FACTORY_MODEL_REVIEW', 'FACTORY_MODEL_SMALL'];
 const LOG_MAX = 400000;
 const slash = (p) => p.replace(/\\/g, '/'); // Git Bash on Windows reads C:/x paths, not C:\x
 fs.mkdirSync(RUNS, { recursive: true });
@@ -156,11 +158,105 @@ function readJson(req) {
 }
 const oneLine = (v) => (typeof v === 'string' && v.length <= 2000 && !/[\r\n\0]/.test(v) ? v.trim() : null);
 
+// --- LLM configuration: providers and their models (Settings), kept in llm.json ---
+// Which projects' settings point at a model, so one in use is not deleted from under them.
+const modelUsers = (match) => projects.flatMap((root) => {
+  const saved = readKv(path.join(root, '.agent-factory.env'));
+  return MODEL_KEYS.filter((k) => match(saved[k] || '')).map(() => path.basename(root));
+});
+const uniq = (a) => [...new Set(a)].join(', ');
+const text = (v, max) => (typeof v === 'string' && v.length <= (max || 500) && !/[\r\n\0]/.test(v) ? v.trim() : null);
+
+async function llmRoute(res, route, b) {
+  const cfg = LLM.load();
+  const bad = (m, code) => json(res, code || 400, { message: m });
+  const done = (message, extra) => { LLM.save(cfg); return json(res, 200, { message, ...extra }); };
+  const provider = cfg.providers.find((x) => x.id === b.provider || x.id === b.id);
+
+  if (route === 'llm-provider') {
+    if (b.op === 'add') {
+      const name = text(b.name, 100), kind = b.kind, base = text(b.base_url || '', 500), key = text(b.api_key || '', 2000);
+      if (!name) return bad('Give the provider a name.');
+      if (!LLM.KINDS.includes(kind)) return bad('Kind must be anthropic or openai_compatible.');
+      if (base === null || key === null) return bad('The address and key must be one line.');
+      if (base && !/^https?:\/\/\S+$/i.test(base)) return bad('The base URL must start with http:// or https://');
+      if (kind === 'openai_compatible' && !base) return bad('An OpenAI-compatible provider needs a base URL.');
+      let id = LLM.slug(name) || 'provider', n = 2;
+      while (cfg.providers.some((x) => x.id === id)) id = `${LLM.slug(name) || 'provider'}-${n++}`;
+      cfg.providers.push({ id, name, kind, base_url: base, api_key: key, enabled: true });
+      return done('Provider added. Now add a model.', { id });
+    }
+    if (!provider) return bad('No such provider.', 404);
+    if (b.op === 'delete') {
+      const used = modelUsers((v) => LLM.parseRef(v) && LLM.parseRef(v).provider === provider.id);
+      if (used.length) return bad(`Projects still use this provider's models: ${uniq(used)}. Pick another model for them first.`, 409);
+      cfg.providers = cfg.providers.filter((x) => x !== provider);
+      cfg.models = cfg.models.filter((m) => m.provider !== provider.id);
+      return done('Provider deleted.');
+    }
+    if (b.op === 'update') {
+      if (b.name !== undefined) { const v = text(b.name, 100); if (!v) return bad('Give the provider a name.'); provider.name = v; }
+      if (b.base_url !== undefined) {
+        const v = text(b.base_url, 500);
+        if (v === null || (v && !/^https?:\/\/\S+$/i.test(v))) return bad('The base URL must start with http:// or https://');
+        if (!v && provider.kind === 'openai_compatible') return bad('An OpenAI-compatible provider needs a base URL.');
+        provider.base_url = v;
+      }
+      if (b.clear_key) provider.api_key = '';
+      else if (b.api_key) { const v = text(b.api_key, 2000); if (!v) return bad('The key must be one line.'); provider.api_key = v; }
+      if (typeof b.enabled === 'boolean') provider.enabled = b.enabled;
+      return done('Provider updated.');
+    }
+    return bad('Unknown action.');
+  }
+
+  if (route === 'llm-model') {
+    if (!provider) return bad('No such provider.', 404);
+    const name = text(b.model_name, 200);
+    if (!name) return bad('Write the model id exactly as the provider expects it.');
+    const model = cfg.models.find((m) => m.provider === provider.id && m.model_name === name);
+    if (b.op === 'add') {
+      if (model) return bad('That model is already added.', 409);
+      const display = text(b.display_name || '', 200);
+      if (display === null) return bad('The display name must be one line.');
+      cfg.models.push({ provider: provider.id, model_name: name, display_name: display || name, enabled: true });
+      return done('Model added. Test it to check the connection.', { ref: LLM.ref(provider.id, name) });
+    }
+    if (!model) return bad('No such model.', 404);
+    if (b.op === 'delete') {
+      const used = modelUsers((v) => v === LLM.ref(provider.id, name));
+      if (used.length) return bad(`Projects still use this model: ${uniq(used)}. Pick another model for them first.`, 409);
+      cfg.models = cfg.models.filter((m) => m !== model);
+      return done('Model deleted.');
+    }
+    if (b.op === 'update') {
+      if (b.display_name !== undefined) { const v = text(b.display_name, 200); if (v === null) return bad('The display name must be one line.'); model.display_name = v || name; }
+      if (typeof b.enabled === 'boolean') model.enabled = b.enabled;
+      return done('Model updated.');
+    }
+    return bad('Unknown action.');
+  }
+
+  if (!provider) return bad('No such provider.', 404);
+  if (route === 'llm-remote') { // the models the provider itself lists, to pick from
+    try { return json(res, 200, { items: await LLM.remoteModels(provider) }); } catch (e) { return bad(e.message, 502); }
+  }
+  // llm-test: one small request to a model; the result is kept with it
+  const name = b.model_name ? text(b.model_name, 200) : (cfg.models.find((m) => m.provider === provider.id && m.enabled !== false) || {}).model_name;
+  const model = cfg.models.find((m) => m.provider === provider.id && m.model_name === name);
+  if (!model) return bad('Add a model to this provider before testing.');
+  const result = await LLM.test(provider, model.model_name);
+  model.last_test = result;
+  LLM.save(cfg);
+  return json(res, 200, result);
+}
+
 async function post(req, res, route) {
   if (!fromThisPage(req)) return json(res, 403, { message: 'Only the factory page can do this.' });
   let b;
   try { b = await readJson(req); } catch (e) { return json(res, 400, { message: e.message }); }
 
+  if (route.startsWith('llm-')) return llmRoute(res, route, b);
   if (route === 'projects') {
     const dir = oneLine(b.path);
     if (!dir || !fs.existsSync(dir)) return json(res, 400, { message: 'That folder does not exist.' });
@@ -281,12 +377,12 @@ function tickets(res, project) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://local');
-  const m = /^\/api\/(setup|run|answer|stop|change|projects|clear-runs|forget-key|merge)$/.exec(url.pathname);
+  const m = /^\/api\/(setup|run|answer|stop|change|projects|clear-runs|forget-key|merge|llm-provider|llm-model|llm-test|llm-remote)$/.exec(url.pathname);
   if (req.method === 'POST' && m) return post(req, res, m[1]);
   if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Not allowed');
   if (url.pathname === '/api/state') {
     const list = [...runs.values()].sort((a, b) => b.started.localeCompare(a.started)).slice(0, 300).map((r) => view(r, false));
-    return json(res, 200, { projects: projects.map(projectInfo), runs: list });
+    return json(res, 200, { projects: projects.map(projectInfo), runs: list, llm: LLM.view() });
   }
   const one = /^\/api\/runs\/([\w-]+)$/.exec(url.pathname);
   if (one) { const r = runs.get(one[1]); return r ? json(res, 200, view(r, true)) : json(res, 404, { message: 'No such run.' }); }

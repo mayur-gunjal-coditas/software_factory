@@ -376,6 +376,12 @@
   .savebar .sb-t { white-space: nowrap; }
   .savebar .d { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
 
+  /* llm configuration */
+  .prov { border: 1px solid var(--border-2); border-radius: var(--r-lg); padding: 16px; margin-top: 14px; background: var(--surface-2); }
+  .prov h3 { margin: 0; font-size: 16px; }
+  .prov .tbl th { background: transparent; position: static; }
+  .prov .tbl td { vertical-align: top; }
+
   /* ---------- overlays ---------- */
   .scrim { position: fixed; inset: 0; z-index: 60; background: rgba(4,5,10,.55); backdrop-filter: blur(4px); display: grid; place-items: start center; padding-top: 12vh; animation: fade .2s both; }
   @keyframes fade { from { opacity: 0; } }
@@ -1629,7 +1635,7 @@ function fieldOf(f, inputs, dirty) {
   const p = proj();
   const id = 'f_' + f.k;
   const set = (p.secretsSet || {})[f.k];
-  const el = h('input', { id, class: 'input' + (f.mono ? ' mono' : ''), type: f.secret ? 'password' : 'text', autocomplete: 'off', spellcheck: 'false',
+  const el = h('input', { id, list: f.model ? 'llm-refs' : null, class: 'input' + (f.mono ? ' mono' : ''), type: f.secret ? 'password' : 'text', autocomplete: 'off', spellcheck: 'false',
     placeholder: f.secret ? (set ? 'saved (leave empty to keep)' : '') : f.ph || '' });
   el.value = draft[f.k] ?? (f.secret ? '' : p.settings[f.k] || '');
   el.oninput = () => { draft[f.k] = el.value; dirty(); };
@@ -1654,6 +1660,129 @@ function choiceGrid(items, cur, onPick) {
     h('div', { class: 'lg', style: `background:${bg}` }, n.split(' ').map((w) => w[0]).join('').slice(0, 2)), h('div', {}, h('b', {}, n, beta ? h('span', { class: 'badge-beta' }, 'BETA') : null), h('span', {}, sub)), h('span', { class: 'tick' }, ic('check')))));
 }
 
+// ---------- LLM configuration: provider, then models, then test ----------
+const llmUi = { adding: false, modelFor: null, editing: null, remote: {}, keep: null };
+const llmState = () => S.llm || { presets: [], providers: [], models: [] };
+const kindName = (k) => (k === 'anthropic' ? 'Anthropic' : 'OpenAI-compatible');
+function llmDatalist() {
+  return h('datalist', { id: 'llm-refs' }, llmState().models.filter((m) => m.enabled !== false).map((m) => {
+    const p = llmState().providers.find((x) => x.id === m.provider);
+    return h('option', { value: m.ref }, (m.display_name || m.model_name) + (p ? ' · ' + p.name : ''));
+  }));
+}
+async function llmDo(path, body, quiet) {
+  try { const j = await api(path, body); if (!quiet) toast(j.message || 'Done.'); await route(); return j; } catch (e) { fail(e); return null; }
+}
+async function llmTest(btn, provider, model) {
+  btn.disabled = true; btn.textContent = 'Testing…';
+  try { const r = await api('/api/llm-test', { provider, model_name: model }); if (r.ok) toast('Connection OK', r.detail); else toast('Test failed', r.detail, 'bad'); } catch (e) { fail(e); }
+  route();
+}
+const testPill = (t) => (t && t.tested_at
+  ? h('div', {}, h('span', { class: 'pill ' + (t.ok ? 'done' : 'failed') }, h('span', { class: 'd' }), t.ok ? 'OK' : 'Failed'), ' ', h('span', { class: 'muted', style: 'font-size:12.5px' }, ago(t.tested_at)), t.detail ? h('div', { class: 'muted', style: 'font-size:12.5px;margin-top:4px' }, t.detail) : null)
+  : h('span', { class: 'muted' }, 'not tested'));
+const lfield = (id, label, el, hint, full) => h('div', { class: 'field' + (full ? ' full' : '') }, h('label', { for: id }, label), el, hint ? h('span', { class: 'hint' }, hint) : null);
+
+function addProviderForm() {
+  const { presets } = llmState();
+  const preset = h('select', { id: 'pv_preset', class: 'input' }, h('option', { value: '' }, 'Choose a preset…'), presets.map((x) => h('option', { value: x.id }, x.label)));
+  const name = h('input', { id: 'pv_name', class: 'input', autocomplete: 'off' });
+  const kind = h('select', { id: 'pv_kind', class: 'input' }, h('option', { value: 'anthropic' }, 'Anthropic'), h('option', { value: 'openai_compatible', selected: true }, 'OpenAI-compatible'));
+  const url = h('input', { id: 'pv_url', class: 'input mono', autocomplete: 'off', spellcheck: 'false' });
+  const key = h('input', { id: 'pv_key', class: 'input', type: 'password', autocomplete: 'off' });
+  const keyHint = h('span', { class: 'hint' });
+  const sync = () => { keyHint.textContent = kind.value === 'anthropic' ? 'Empty: use ANTHROPIC_API_KEY or your Claude Code login' : 'Optional for local servers'; };
+  preset.onchange = () => { const x = presets.find((y) => y.id === preset.value); if (x) { name.value = x.label; kind.value = x.kind; url.value = x.base_url || ''; sync(); } };
+  kind.onchange = sync; sync();
+  return h('form', { class: 'prov' }, h('h3', {}, 'Add provider'),
+    h('div', { class: 'fgrid', style: 'margin-top:12px' },
+      lfield('pv_preset', 'Preset', preset), lfield('pv_name', 'Name', name), lfield('pv_kind', 'Kind', kind),
+      lfield('pv_url', 'Base URL', url, 'Needed for OpenAI-compatible. Anthropic: empty for api.anthropic.com'),
+      h('div', { class: 'field full' }, h('label', { for: 'pv_key' }, 'API key'), key, keyHint)),
+    h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { type: 'submit', class: 'btn primary sm' }, 'Add provider'),
+      h('button', { type: 'button', class: 'btn ghost sm', onclick: () => { llmUi.adding = false; route(); } }, 'Cancel')));
+}
+
+function editProviderForm(p) {
+  const name = h('input', { id: 'ep_name', class: 'input', value: p.name });
+  const url = h('input', { id: 'ep_url', class: 'input mono', value: p.base_url || '', spellcheck: 'false' });
+  const key = h('input', { id: 'ep_key', class: 'input', type: 'password', autocomplete: 'off' });
+  const clear = h('input', { type: 'checkbox', id: 'ep_clear' });
+  const form = h('form', {},
+    h('div', { class: 'fgrid', style: 'margin-top:12px' }, lfield('ep_name', 'Name', name), lfield('ep_url', 'Base URL', url),
+      lfield('ep_key', 'New API key', key, p.key_set ? `Current: ${p.key_hint}. Leave empty to keep it.` : 'None stored.', true)),
+    p.key_set ? h('label', { class: 'row', style: 'margin-top:10px;gap:8px' }, clear, 'Remove the stored key') : null,
+    h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { type: 'submit', class: 'btn primary sm' }, 'Save'), h('button', { type: 'button', class: 'btn ghost sm', onclick: () => { llmUi.editing = null; route(); } }, 'Cancel')));
+  form.onsubmit = async (e) => { e.preventDefault(); llmUi.editing = null; await llmDo('/api/llm-provider', { op: 'update', id: p.id, name: name.value, base_url: url.value, api_key: key.value, clear_key: clear.checked }); };
+  return form;
+}
+
+function addModelForm(p) {
+  const id = h('input', { id: 'md_id', class: 'input mono', autocomplete: 'off', spellcheck: 'false', list: 'remote-models', placeholder: p.kind === 'anthropic' ? 'claude-sonnet-4-5' : 'exactly as the provider expects it' });
+  const disp = h('input', { id: 'md_disp', class: 'input', autocomplete: 'off', placeholder: 'empty: the model id' });
+  const remote = h('datalist', { id: 'remote-models' }, (llmUi.remote[p.id] || []).map((x) => h('option', { value: x })));
+  const fetchBtn = h('button', { type: 'button', class: 'btn sm', onclick: async () => {
+    fetchBtn.disabled = true; fetchBtn.textContent = 'Fetching…';
+    try { const r = await api('/api/llm-remote', { provider: p.id }); llmUi.remote[p.id] = r.items; toast(`${r.items.length} models available`, `From ${p.name}: start typing to pick one.`); } catch (e) { fail(e); }
+    llmUi.keep = { id: id.value, disp: disp.value }; route();
+  } }, 'Fetch from provider');
+  if (llmUi.keep) { id.value = llmUi.keep.id; disp.value = llmUi.keep.disp; llmUi.keep = null; }
+  const form = h('form', {},
+    h('div', { class: 'fgrid', style: 'margin-top:12px' },
+      lfield('md_id', 'Model id', h('div', { class: 'row', style: 'flex-wrap:nowrap' }, id, fetchBtn), llmUi.remote[p.id] ? `${llmUi.remote[p.id].length} models listed by the provider.` : 'Type it, or fetch the provider’s list.'), remote,
+      lfield('md_disp', 'Display name', disp)),
+    h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { type: 'submit', class: 'btn primary sm' }, 'Add model'), h('button', { type: 'button', class: 'btn ghost sm', onclick: () => { llmUi.modelFor = null; route(); } }, 'Cancel')));
+  form.onsubmit = async (e) => { e.preventDefault(); const r = await llmDo('/api/llm-model', { op: 'add', provider: p.id, model_name: id.value, display_name: disp.value }); if (r) { llmUi.modelFor = null; route(); } };
+  return form;
+}
+
+function providerCard(p) {
+  const models = llmState().models.filter((m) => m.provider === p.id);
+  const proj1 = proj();
+  const first = models.find((m) => m.enabled !== false);
+  const head1 = h('div', { class: 'row' }, h('h3', {}, p.name), h('span', { class: 'pill neutral' }, kindName(p.kind)),
+    p.configured ? h('span', { class: 'pill done' }, h('span', { class: 'd' }), 'Configured') : h('span', { class: 'pill waiting' }, h('span', { class: 'd' }), 'Not configured'),
+    p.enabled === false ? h('span', { class: 'pill neutral' }, 'Disabled') : null, h('span', { class: 'spacer', style: 'flex:1' }),
+    h('button', { class: 'btn sm', disabled: !first, title: first ? '' : 'Add a model first', onclick: (e) => llmTest(e.currentTarget, p.id, first.model_name) }, ic('zap'), 'Test connection'),
+    h('button', { class: 'btn ghost sm', onclick: () => { llmUi.editing = llmUi.editing === p.id ? null : p.id; route(); } }, 'Edit'),
+    h('button', { class: 'btn ghost sm', onclick: () => llmDo('/api/llm-provider', { op: 'update', id: p.id, enabled: p.enabled === false }, true) }, p.enabled === false ? 'Enable' : 'Disable'),
+    h('button', { class: 'btn danger sm', 'aria-label': 'Delete ' + p.name, onclick: () => confirmBox(`Delete the provider "${p.name}"?`, 'The provider and its models are deleted.', 'Delete provider', true, () => llmDo('/api/llm-provider', { op: 'delete', id: p.id })) }, ic('trash')));
+  const keyText = p.key_set ? 'saved ' + p.key_hint : p.key_inherited ? 'ANTHROPIC_API_KEY (saved or in your environment)' : p.kind === 'anthropic' ? 'none: uses your Claude Code login' : 'none';
+  const meta = h('div', { class: 'row muted', style: 'gap:18px;font-size:13px;margin:8px 0' }, p.base_url ? h('span', { class: 'mono' }, p.base_url) : h('span', {}, 'api.anthropic.com'), h('span', {}, 'API key: ' + keyText), h('span', {}, 'Agents: ' + p.agents.join(', ')));
+  const table = models.length ? h('table', { class: 'tbl plain' }, h('thead', {}, h('tr', {}, h('th', {}, 'Model'), h('th', {}, 'Last test'), h('th', {}, 'Enabled'), h('th'))),
+    h('tbody', {}, models.map((m) => {
+      const name = m.display_name || m.model_name;
+      const inUse = proj1 && proj1.settings.FACTORY_MODEL === m.ref;
+      return h('tr', {}, h('td', {}, h('div', { class: 't' }, name), h('div', { class: 's mono' }, m.model_name)),
+        h('td', {}, testPill(m.last_test)),
+        h('td', {}, toggle(m.enabled !== false, (on) => llmDo('/api/llm-model', { op: 'update', provider: p.id, model_name: m.model_name, enabled: on }, true), false, 'Enable ' + name)),
+        h('td', {}, h('div', { class: 'row', style: 'gap:6px;justify-content:flex-end' },
+          h('button', { class: 'btn sm', onclick: (e) => llmTest(e.currentTarget, p.id, m.model_name) }, 'Test'),
+          proj1 ? (inUse ? h('span', { class: 'pill done' }, h('span', { class: 'd' }), 'Default here') : h('button', { class: 'btn primary sm', disabled: m.enabled === false || p.enabled === false, onclick: () => {
+            const agent = p.agents.includes(proj1.settings.FACTORY_AGENT) ? proj1.settings.FACTORY_AGENT : p.agents[0];
+            confirmBox(`Use ${name} for ${proj1.name}?`, `It becomes the default model and the coding agent will be ${agent}.`, 'Use model', false, () => start('/api/setup', { project: P, FACTORY_AGENT: agent, FACTORY_MODEL: m.ref }));
+          } }, 'Use for this project')) : null,
+          h('button', { class: 'btn danger sm', 'aria-label': 'Delete ' + name, onclick: () => confirmBox(`Delete the model "${m.model_name}"?`, 'Projects using it must pick another model first.', 'Delete model', true, () => llmDo('/api/llm-model', { op: 'delete', provider: p.id, model_name: m.model_name })) }, ic('trash')))));
+    }))) : h('div', { class: 'empty' }, 'No models yet. Add one to use this provider.');
+  return h('div', { class: 'prov' }, head1, meta, llmUi.editing === p.id ? editProviderForm(p) : null, table,
+    llmUi.modelFor === p.id ? addModelForm(p) : h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn ghost sm', onclick: () => { llmUi.modelFor = p.id; route(); } }, ic('plus'), 'Add model')));
+}
+
+function llmBody() {
+  const { providers } = llmState();
+  const form = llmUi.adding ? addProviderForm() : null;
+  if (form) form.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = (id) => form.querySelector('#' + id).value;
+    const r = await llmDo('/api/llm-provider', { op: 'add', name: v('pv_name'), kind: v('pv_kind'), base_url: v('pv_url'), api_key: v('pv_key') });
+    if (r) { llmUi.adding = false; llmUi.modelFor = r.id; route(); }
+  };
+  return h('div', {}, llmDatalist(),
+    llmUi.adding ? null : h('div', { class: 'row' }, h('button', { class: 'btn primary sm', onclick: () => { llmUi.adding = true; route(); } }, ic('plus'), 'Add provider')),
+    form, providers.length ? providers.map(providerCard) : (form ? null : h('div', { class: 'empty', style: 'margin-top:14px' }, 'No providers yet. Add Anthropic, OpenRouter, OpenAI, or a local server (Ollama, vLLM, LM Studio).')),
+    h('p', { class: 'muted', style: 'font-size:12.5px;margin:14px 0 0' }, 'Kept on this computer in ~/.agent-factory/llm.json, readable only by you. Keys are never sent back to this page or written to the repo.'));
+}
+
 function settingsView() {
   const p = proj();
   if (!p) return page(head('Settings'), noProject());
@@ -1675,11 +1804,12 @@ function settingsView() {
   const jump = (id) => (e) => { e.preventDefault(); $('s-' + id).scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   return h('div', { class: 'page', style: 'max-width:1100px' }, head('Settings', h('span', {}, p.name, ' · ', h('span', { class: 'mono' }, p.path))),
     h('div', { class: 'set-grid' },
-      h('nav', { class: 'subnav', 'aria-label': 'Settings sections' }, [['agent', 'Coding agent'], ['tests', 'Install & tests'], ['tracker', 'Tickets'], ['keys', 'Keys & tokens'], ['uikit', 'UI kit'], ['heartbeat', 'Heartbeat']].map(([k, l]) => h('a', { href: '#', onclick: jump(k) }, l))),
+      h('nav', { class: 'subnav', 'aria-label': 'Settings sections' }, [['llm', 'LLM configuration'], ['agent', 'Coding agent'], ['tests', 'Install & tests'], ['tracker', 'Tickets'], ['keys', 'Keys & tokens'], ['uikit', 'UI kit'], ['heartbeat', 'Heartbeat']].map(([k, l]) => h('a', { href: '#', onclick: jump(k) }, l))),
       h('div', {},
+        sec('llm', 'LLM configuration', 'Add a provider, add its models, test them, then use one for this project. Runs pick up the address and key themselves: no environment variables to set.', llmBody()),
         sec('agent', 'Coding agent', 'The CLI that plans, builds and reviews. Set a model per role under Agents & models.',
           choiceGrid([['claude', 'Claude Code', 'Anthropic · headless', 'linear-gradient(135deg,#d97757,#b4532f)'], ['opencode', 'OpenCode', 'Any model, open source', 'linear-gradient(135deg,#475569,#0f172a)'], ['codex', 'OpenAI Codex', 'codex-action', 'linear-gradient(135deg,#10a37f,#0d7a5f)', true], ['antigravity', 'Google Antigravity', 'agy -p headless', 'linear-gradient(135deg,#4285f4,#a142f4)', true]], agent, pick('FACTORY_AGENT')),
-          h('div', { class: 'fgrid', style: 'margin-top:16px' }, F({ k: 'FACTORY_MODEL', label: 'Default model', hint: 'Empty: the agent’s default', ph: agent === 'claude' ? 'sonnet' : '' }))),
+          h('div', { class: 'fgrid', style: 'margin-top:16px' }, F({ k: 'FACTORY_MODEL', model: true, label: 'Default model', hint: 'Empty: the agent’s default. Pick one set up under LLM configuration, or type an id.', ph: agent === 'claude' ? 'sonnet' : '' }))),
         sec('tests', 'Install & tests', 'Run on a fresh copy before any pull request. Empty: guessed from your repo.',
           h('div', { class: 'fgrid' }, F({ k: 'FACTORY_INSTALL_CMD', label: 'Install command', hint: 'Run on a fresh copy before tests', ph: 'empty: guessed from your repo', mono: true }), F({ k: 'FACTORY_TEST_CMD', label: 'Test command', hint: 'Must pass before any PR', ph: 'empty: guessed from your repo', mono: true }))),
         sec('tracker', 'Where your tickets live', null,
@@ -1722,9 +1852,9 @@ function agentsView() {
   range.value = rounds || 2;
   range.oninput = () => { draft[rk] = range.value; rv.textContent = range.value; dirty(); };
   inputs[rk] = { get value() { return draft[rk] ?? s[rk] ?? ''; } };
-  return page(head('Agents & models', 'Every run goes through these agents. Pick a model for each role; empty means the default.'),
+  return page(head('Agents & models', 'Every run goes through these agents. Pick a model for each role; empty means the default.'), llmDatalist(),
     h('div', { class: 'grid g2', style: 'margin-bottom:18px' }, AG.map(([phase, k, name, icon, c, bg, d, ph]) => {
-      const el = h('input', { id: 'f_' + k, class: 'input mono', placeholder: ph, autocomplete: 'off', spellcheck: 'false' });
+      const el = h('input', { id: 'f_' + k, list: 'llm-refs', class: 'input mono', placeholder: ph, autocomplete: 'off', spellcheck: 'false' });
       el.value = draft[k] ?? s[k] ?? '';
       inputs[k] = el;
       const chips = h('div', { class: 'models' });

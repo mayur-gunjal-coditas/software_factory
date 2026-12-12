@@ -30,6 +30,7 @@ cat > "$stub/opencode" <<'EOF'
 #!/usr/bin/env bash
 prompt="${@: -1}"
 phase=$(printf '%s' "$prompt" | sed -n 's/.*Run only the \([a-z]*\) phase.*/\1/p')
+echo "model=$3 cfg=${OPENCODE_CONFIG_CONTENT-unset} key=${FACTORY_LLM_API_KEY-unset}" >> "$AGENT_LOG.oc"
 echo "$phase token=${GH_TOKEN:-none} skill=$(printf '%s' "$prompt" | grep -o 'skills/[a-z-]*/SKILL.md' | head -n 1 | sed 's|skills/\(.*\)/SKILL.md|\1|') ui=$(printf '%s' "$prompt" | grep -q 'UI kit is at' && [ -f .factory/ui-kit/agents/rules.md ] && echo yes)$([ -e .factory/ui-kit/agents/huge.md ] && echo BIG) plan=$(grep -v '^$' .factory/plan.md 2>/dev/null | tail -n 1) answers=$(grep -q '^## Answers' .factory/issue.md && echo yes) change=$(grep -q '^## Change request' .factory/issue.md && echo yes)" >> "$AGENT_LOG"
 # STUB_CHANGE_AT=code: a person changes the ticket from factory ui while that phase runs (once).
 if [ "$phase" = "${STUB_CHANGE_AT:-}" ] && [ ! -e "$AGENT_LOG.changed" ]; then echo "Also cap resends at 5" > "$FACTORY_CHANGE_FILE"; touch "$AGENT_LOG.changed"; fi
@@ -51,7 +52,7 @@ EOF
 cat > "$stub/claude" <<'EOF2'
 #!/usr/bin/env bash
 if [ "${ANTHROPIC_API_KEY-unset}" = bad ]; then echo '{"type":"result","is_error":true,"result":"Invalid API key · Fix external API key"}'; exit 1; fi
-echo "plan claude key=${ANTHROPIC_API_KEY-unset}" >> "$AGENT_LOG"
+echo "plan claude key=${ANTHROPIC_API_KEY-unset} base=${ANTHROPIC_BASE_URL-unset} model=$(printf '%s\n' "$@" | grep -A1 '^--model$' | tail -n 1)" >> "$AGENT_LOG"
 echo "Plan: change app.txt" > .factory/plan.md
 echo '{"type":"result","result":"Plan written","usage":{"input_tokens":1000,"cache_read_input_tokens":500,"output_tokens":20},"total_cost_usd":0.01}'
 EOF2
@@ -328,6 +329,37 @@ check "UI kit folder without agents/rules.md -> clear error, no agent run" \
 new_repo
 FACTORY_INSTALL_CMD="mkdir -p node_modules/@acme && cp -R $kitdir node_modules/@acme/sunset-ui" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
 check "UI kit installed in the repo's node_modules -> found without any setting" 'grep -q "^plan .* ui=yes " "$AGENT_LOG" && grep -q "factory: UI kit: " "$t/out"'
+
+# A model set up under Settings > LLM configuration: its key and address reach the agent without any export.
+llm="$(mktemp -d)/llm.json"
+cat > "$llm" <<'EOF3'
+{"providers":[
+ {"id":"anthro","name":"My Anthropic","kind":"anthropic","base_url":"https://proxy.example/anthropic","api_key":"sk-llm-test-key-1234","enabled":true},
+ {"id":"local","name":"Local Ollama","kind":"openai_compatible","base_url":"http://127.0.0.1:11434","api_key":"","enabled":true}],
+ "models":[{"provider":"anthro","model_name":"claude-x","display_name":"Claude X","enabled":true},
+           {"provider":"local","model_name":"qwen2.5-coder:7b","display_name":"Qwen","enabled":true}]}
+EOF3
+new_repo
+FACTORY_LLM_CONFIG="$llm" FACTORY_AGENT=claude FACTORY_MODEL=llm:anthro/claude-x bash "$runlocal" 5 > "$t/out" 2>&1
+check "llm: model with claude -> its key, address and model name reach Claude Code; nothing exported by hand" \
+  'grep -q "plan claude key=sk-llm-test-key-1234 base=https://proxy.example/anthropic model=claude-x" "$AGENT_LOG" && grep -q "phase on claude-x" "$t/out"'
+check "llm: model -> its key is masked in the run output, and the report names the model, not the reference" \
+  '! grep -q "sk-llm-test-key" "$t/out" && ! grep -q "llm:anthro" "$t/pr-body.txt" 2> /dev/null'
+
+new_repo
+FACTORY_LLM_CONFIG="$llm" FACTORY_AGENT=opencode FACTORY_MODEL=llm:local/qwen2.5-coder:7b FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
+check "llm: model with opencode -> provider defined inline, model is provider/model, base URL gets /v1" \
+  'grep -q "^model=local/qwen2.5-coder:7b cfg=.*\"@ai-sdk/openai-compatible\".*\"baseURL\":\"http://127.0.0.1:11434/v1\"" "$AGENT_LOG.oc" && grep -q "key=unset" "$AGENT_LOG.oc"'
+
+new_repo
+FACTORY_LLM_CONFIG="$llm" FACTORY_AGENT=claude FACTORY_MODEL=llm:local/qwen2.5-coder:7b bash "$runlocal" 5 > "$t/out" 2>&1
+check "llm: OpenAI-compatible model with claude -> clear hand-off naming the agents that can use it, no agent run, nothing pushed" \
+  'grep -q "cannot use" "$t/out" && grep -q "opencode or codex" "$t/out" && ! grep -q "^plan claude" "$AGENT_LOG" && ! pushed'
+
+new_repo
+FACTORY_LLM_CONFIG="$llm" FACTORY_AGENT=claude FACTORY_MODEL=llm:ghost/none bash "$runlocal" 5 > "$t/out" 2>&1
+check "llm: model that is not set up on this computer -> says where to add it, nothing pushed" \
+  'grep -q "is not set up on this computer" "$t/out" && ! pushed'
 
 echo "init.sh"
 new_repo

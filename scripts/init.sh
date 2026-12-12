@@ -148,7 +148,8 @@ if [ "$host" = github ] && ! quiet; then
     if [ -f .github/workflows/factory.yml ]; then echo "Kept the existing .github/workflows/factory.yml."
     else cp "$kit/templates/factory.yml" .github/workflows/factory.yml; echo "Added .github/workflows/factory.yml: adjust its setup steps to your stack."; fi
     gh variable set FACTORY_AGENT -R "$repo" --body "$FACTORY_AGENT"
-    [ -z "$FACTORY_MODEL" ] || gh variable set FACTORY_MODEL -R "$repo" --body "$FACTORY_MODEL"
+    # An llm: model is set up on this computer only; Actions needs the agent's own model name.
+    case "$FACTORY_MODEL" in llm:*) echo "Skipped FACTORY_MODEL for Actions: $FACTORY_MODEL exists only on this computer. Set the variable by hand." ;; '') ;; *) gh variable set FACTORY_MODEL -R "$repo" --body "$FACTORY_MODEL" ;; esac
     gh variable set FACTORY_TEST_CMD -R "$repo" --body "$FACTORY_TEST_CMD"
     # Through stdin, so the key never appears in a command line.
     if [ -n "$key" ] && [ -n "${!key}" ]; then printf '%s' "${!key}" | gh secret set "$key" -R "$repo"; fi

@@ -33,8 +33,9 @@ The console opens at `http://localhost:8090/` (only your computer can reach
 it). The repo you started it in is your first project; add more under
 **Projects**.
 
-- **Settings:** pick the agent and where your tickets live, then save. Leave
-  the install and test boxes empty to have them guessed.
+- **Settings:** at the top, **LLM configuration** (below); then pick the agent
+  and where your tickets live, and save. Leave the install and test boxes
+  empty to have them guessed.
 - **Agents & models:** a model for each agent (planner, builder, reviewers,
   docs writer) and how many times review findings go back to the builder.
 - **New request:** type a ticket number, a requirement file or a sentence, or
@@ -123,6 +124,33 @@ what a user sees (back-end-only tickets are unaffected):
 The kit stays on your computer: it is never copied into your repo or a PR.
 A kit from a private npm registry needs your token in `~/.npmrc`; add it
 yourself, the factory never reads it.
+
+**LLM configuration (Settings).** Set up a model once and runs use it with no
+`export` or environment variables:
+
+1. **Add provider:** choose a preset (Anthropic, OpenAI, OpenRouter, Ollama,
+   vLLM, LM Studio, llama.cpp, or any OpenAI-compatible server), then give its
+   base URL and API key. Anthropic needs no URL; an empty key there uses
+   `ANTHROPIC_API_KEY` or your Claude Code login.
+2. **Add model:** type the model id exactly as the provider expects it, or
+   click **Fetch from provider** and pick from its list.
+3. **Test:** sends one small request to the model, so a wrong address, key or
+   model id shows up here, not mid-run. The result stays beside the model.
+4. **Use for this project** sets it as the project's default model (and a
+   compatible coding agent). Models also appear as choices in **Agents &
+   models**, so the planner can use a strong model and the docs writer a cheap one.
+
+Providers and keys are kept on this computer in `~/.agent-factory/llm.json`
+(readable only by you); keys are never sent back to the page or written to your
+repo. The repo's `.agent-factory.env` holds only a reference like
+`llm:openrouter/deepseek/deepseek-v4`, so teammates who add a provider of the
+same id get the same setup. Each run turns the reference into what the agent
+needs: for Claude Code `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL`; for
+OpenCode an inline provider definition; for Codex `OPENAI_API_KEY` and
+`OPENAI_BASE_URL`. Anthropic-style providers work with Claude Code and
+OpenCode; OpenAI-compatible ones with OpenCode and Codex (Antigravity keeps
+its own login). A model id without `llm:` (`opus`, `openrouter/x/y`) still
+works as before. GitHub Actions does not see these: set its own variables.
 
 **API keys are optional.** With no key (or an empty one), the agent uses its
 own login: for Claude Code, the account you signed in with by running
