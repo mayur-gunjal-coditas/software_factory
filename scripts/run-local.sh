@@ -82,13 +82,19 @@ hb_state=$(mktemp)
 beat() { # status [step]
   [ -n "${FACTORY_HEARTBEAT_URL:-}" ] || return 0
   [ -z "${2:-}" ] || echo "$2" > "$hb_state"
-  HB_STATUS="$1" HB_STEP="$(cat "$hb_state" 2> /dev/null)" HB_RUN="$run_id" HB_TICKET="$ref" HB_PR="${pr_url:-}" HB_EXIT="${rc:-}" \
+  local err
+  err=$(HB_STATUS="$1" HB_STEP="$(cat "$hb_state" 2> /dev/null)" HB_RUN="$run_id" HB_TICKET="$ref" HB_PR="${pr_url:-}" HB_EXIT="${rc:-}" \
     node -e 'const e = process.env, h = { "Content-Type": "application/json" };
       if (e.HEARTBEAT_TOKEN) h.Authorization = "Bearer " + e.HEARTBEAT_TOKEN;
       const b = { run: e.HB_RUN, ticket: e.HB_TICKET, repo: e.HB_REPO, step: e.HB_STEP, status: e.HB_STATUS, time: new Date().toISOString() };
       if (e.HB_PR) b.pr = e.HB_PR; if (e.HB_EXIT) b.exit = Number(e.HB_EXIT);
-      fetch(e.FACTORY_HEARTBEAT_URL, { method: "POST", headers: h, body: JSON.stringify(b), signal: AbortSignal.timeout(5000) }).catch(() => {});' \
-    > /dev/null 2>&1 || true
+      fetch(e.FACTORY_HEARTBEAT_URL, { method: "POST", headers: h, body: JSON.stringify(b), signal: AbortSignal.timeout(5000) })
+        .then((r) => { if (!r.ok) console.log("the server answered HTTP " + r.status + (r.status === 401 || r.status === 403 ? " (check the heartbeat token)" : "")); })
+        .catch((x) => console.log(String((x.cause && x.cause.message) || x.message)));' 2>&1) || true
+  # A failed post never stops the run, but the first one is shown, so a wrong URL or token is not silent.
+  if [ -n "$err" ] && [ ! -e "$hb_state.warned" ]; then
+    echo "factory: heartbeat post to $FACTORY_HEARTBEAT_URL failed: $err (later failures are not shown)"; : > "$hb_state.warned"
+  fi
 }
 export HB_REPO="$(basename "$root")"
 pr_url=""; hb_pid=""
@@ -169,7 +175,7 @@ cleanup() {
   if [ -n "${ck:-}" ] && [ -s "$ck/done" ]; then echo "factory: kept for retry: $(tr '\n' ' ' < "$ck/done" | sed 's/ $//')"; fi
   rm -rf "$work"
   [ -z "$hb_pid" ] || kill "$hb_pid" 2> /dev/null || true
-  beat finished end; rm -f "$hb_state"
+  beat finished end; rm -f "$hb_state" "$hb_state.warned"
 }
 trap cleanup EXIT
 fresh() { # a clean worktree of the base commit; leaves the shell inside it

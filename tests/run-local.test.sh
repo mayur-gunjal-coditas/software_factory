@@ -113,6 +113,10 @@ export CT_LOG="$t/ct.log"; : > "$CT_LOG"
 FACTORY_DB=postgres FACTORY_TEST_CMD='test -n "$DATABASE_URL"' bash "$runlocal" 5 > "$t/out" 2>&1
 check "FACTORY_DB=postgres -> docker is down, so podman runs two databases (agent, verify); DATABASE_URL reaches the tests; both removed; PR opened" \
   'pushed && [ "$(grep -c "^run " "$CT_LOG")" -eq 2 ] && [ "$(grep -c "^rm -f" "$CT_LOG")" -ge 2 ] && ! grep -q "could not start" "$t/out"'
+new_repo
+FACTORY_HEARTBEAT_URL="http://127.0.0.1:1/beat" FACTORY_TEST_CMD=true bash "$runlocal" 5 > "$t/out" 2>&1
+check "heartbeat URL that cannot be reached -> the first failure is shown once, the run still opens its PR" \
+  'pushed && [ "$(grep -c "heartbeat post to .* failed" "$t/out")" -eq 1 ]'
 # Someone fixes main meanwhile; the retry reruns only the tests, on the latest main.
 git clone -q "$t/origin.git" "$t/other" && (cd "$t/other" && git config user.email t@t && git config user.name t && git config core.autocrlf false &&
   echo fixed > main-fix.txt && git add main-fix.txt && git commit -q -m fix && git push -q origin main)
