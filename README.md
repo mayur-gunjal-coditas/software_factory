@@ -1,15 +1,16 @@
-# agent-factory
+# Kiln
 
-A software factory you add to your own repo. Label a GitHub issue, and a
-coding agent turns it into a tested, reviewed pull request. A human always
-merges. It works with Claude Code, OpenAI Codex, or OpenCode with any model,
-including open-source ones.
+An AI software factory you add to your own repo. Like clay in a kiln, raw
+tickets go in and come out finished: label a GitHub issue, and a coding agent
+turns it into a tested, reviewed pull request. A human always merges. It works
+with Claude Code, OpenAI Codex, or OpenCode with any model, including
+open-source ones. The command line tool is called `factory`.
 
 It also takes work from **Jira**, **Azure Boards**, a requirement document or
 a plain sentence, and opens the pull request on **GitHub**, **Azure Repos** or
 **Bitbucket**, whichever your `origin` remote points at:
 
-The easiest way: run `factory ui` inside your repo. The factory console opens
+The easiest way: run `factory ui` inside your repo. The Kiln console opens
 in your browser: set up each project once, type a ticket or a request, click
 **Run**, and watch it move through Planner, Builder, Reviewers (code,
 security, UX), Tests and Pull request. Approve tickets and plans, answer the
@@ -28,7 +29,7 @@ factory run "add rate limiting to resend"     # a sentence: same as a doc
 Every run writes a plan first (with test cases, edge cases and open
 questions) and waits: approve it, answer the questions to get a revised plan,
 or reject it. Only then does it build, review, test and open the PR.
-Building screens? Point the factory at your design system's folder (Settings,
+Building screens? Point Kiln at your design system's folder (Settings,
 **UI kit folder**): agents then build UI from its docs, and its lint rules
 are checked on every run. See the guide, "UI work with your design system".
 
@@ -118,7 +119,7 @@ other people's comments cannot replace it. See [GUIDE.md](GUIDE.md#2-write-issue
    `factory/issue-<N>`, opens the PR, and moves the issue to `factory:verify`.
    If there is no usable result, or the change touches `.github/`, it moves
    the issue to `factory:needs-human` and comments why.
-5. **Human gate:** a person reviews and merges. The factory never merges.
+5. **Human gate:** a person reviews and merges. Kiln never merges.
 
 Because GitHub work happens only in the scripts, every agent behaves the same
 way, and none of them gets a GitHub token.
@@ -226,7 +227,7 @@ text as untrusted.
 
 ## Open-source models
 
-The factory runs open-weight models through [OpenCode](https://opencode.ai),
+Kiln runs open-weight models through [OpenCode](https://opencode.ai),
 its default agent (`FACTORY_AGENT` unset or `opencode`). There are three ways
 to host the model. A fourth option runs open models inside the Claude Code
 harness instead.
@@ -260,7 +261,7 @@ Free models work with the same template: only `FACTORY_MODEL` changes. Every
 hosted option still needs an API key, which is how the provider identifies
 you; a free key needs no payment details.
 
-| Option | Key | Limits | Use with the factory |
+| Option | Key | Limits | Use with Kiln |
 |---|---|---|---|
 | OpenRouter `:free` models | Free OpenRouter account key, as `OPENROUTER_API_KEY` | 20 requests a minute; 50 a day, or 1,000 a day once you have bought $10 of credits at any time | Works as is |
 | OpenCode Zen free models, e.g. `opencode/deepseek-v4.1-flash-free` | OpenCode account, signed in with `/connect` | Mostly not published; offered for a limited time | Unverified in CI: the sign-in is interactive |
@@ -338,7 +339,7 @@ right reason. Smaller models are more likely to stop with
 `factory:needs-human`. That is the safe failure: `finish.sh` never opens a
 PR without a code change and a description, and never one touching `.github/`.
 
-## Watch the factory
+## Watch Kiln
 
 There are four views. Use whichever you like; all but the first are optional.
 
@@ -346,7 +347,7 @@ There are four views. Use whichever you like; all but the first are optional.
 or `label:factory:verify`. Each run is in the Actions tab under *Agent factory*.
 Every factory PR and comment ends with a footer naming the agent and model.
 
-**2. A GitHub Projects board.** The factory moves each issue's card as it
+**2. A GitHub Projects board.** Kiln moves each issue's card as it
 works.
 
 1. Create a Project (Board layout). Give its *Status* field these options:
@@ -412,7 +413,7 @@ the workflow, the skill pushes and opens the PR itself with `gh`.
 
 ## Demo
 
-[demo/ecc](demo/ecc/README.md) runs the factory on a fork of
+[demo/ecc](demo/ecc/README.md) runs Kiln on a fork of
 [ECC](https://github.com/affaan-m/ECC) with one issue per mode: a real bug it
 fixes, a change it should refuse, a refactor, and a small feature built from
 an approved plan.
@@ -422,7 +423,7 @@ an approved plan.
 | Path | What it is |
 |---|---|
 | [bin/factory](bin/factory) | The `factory` command: `ui`, `init`, `run`, `approve`, `update` |
-| [local/studio.js](local/studio.js), [local/studio.html](local/studio.html) | `factory ui`: the factory console (projects, runs with live stages, approvals, answers, review findings, cost); tested by [tests/studio.test.js](tests/studio.test.js) |
+| [local/studio.js](local/studio.js), [local/studio.html](local/studio.html) | `factory ui`: the Kiln console (projects, runs with live stages, approvals, answers, review findings, cost); tested by [tests/studio.test.js](tests/studio.test.js) |
 | [plugins/agent-factory/skills/review/](plugins/agent-factory/skills/review/SKILL.md), [agents/security-reviewer.md](plugins/agent-factory/agents/security-reviewer.md), [agents/ux-reviewer.md](plugins/agent-factory/agents/ux-reviewer.md) | The independent review phase: code, security and UX reviewers; blocking findings go back to the builder |
 | [scripts/lib/usage.js](scripts/lib/usage.js) | Tokens and cost per agent, from Claude Code's JSON output |
 | [scripts/lib/docx.js](scripts/lib/docx.js) | Reads the text of a Word (.docx) requirement, with no dependencies |

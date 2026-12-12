@@ -395,7 +395,7 @@ either fix the bug yourself or improve the issue and rerun.
   naming the agent and model.
 - **Dashboard:** a board with columns, merge confidence and merge rate per
   agent; a Projects board; or a local page with Approve and Reject buttons.
-  See [Watch the factory](README.md#watch-the-factory).
+  See [Watch Kiln](README.md#watch-kiln).
 
 ## 7. Without the workflow
 
