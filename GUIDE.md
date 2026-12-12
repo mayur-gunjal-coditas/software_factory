@@ -61,6 +61,80 @@ it). The repo you started it in is your first project; add more under
 
 Keep the terminal open while the console is in use; Ctrl+C stops it.
 
+### Windows PowerShell notes
+
+`factory` is a bash script, so from PowerShell run it through Git Bash and use
+Windows-style paths (`C:\...`, not `/c/...`):
+
+```powershell
+cd "C:\path\to\your-repo"
+bash "C:\path\to\software_factory\bin\factory" init
+```
+
+If `pnpm` is missing (`bash: pnpm: command not found`), install it and open a
+new terminal so the PATH refreshes:
+
+```powershell
+npm install -g pnpm
+pnpm --version
+```
+
+### Private packages
+
+For packages in the `@coditas-ai` scope (for example `@coditas-ai/sunset-ui`):
+if the factory's install step fails with
+`ERR_PNPM_FETCH_401 ... npm.therixai.com ... No authorization header was set`,
+the repo uses a package from the private registry `https://npm.therixai.com`
+and your machine has no token for it. The run stops at the plan stage as
+`blocked` until this is fixed.
+
+1. **The repo's `.npmrc`** (commit this) names the registry for the scope:
+
+   ```ini
+   @coditas-ai:registry=https://npm.therixai.com/
+   ```
+
+2. **Get your token.** Sign in at <https://npm.therixai.com> with your Coditas
+   account; its Setup guide shows your personal token. It lasts 30 days.
+
+3. **Save it in your user `~/.npmrc`** (`C:\Users\<you>\.npmrc`), never in the
+   repo. In PowerShell (replace `YOUR_TOKEN`):
+
+   ```powershell
+   Add-Content -Path "$env:USERPROFILE\.npmrc" -Value "//npm.therixai.com/:_authToken=YOUR_TOKEN" -Encoding ascii
+   ```
+
+   `-Encoding ascii` avoids the byte-order mark that Windows PowerShell 5.1
+   adds by default and that npm and pnpm can choke on. `Add-Content` appends,
+   so other settings stay. To replace an expired token, edit the line instead
+   of appending another: `notepad "$env:USERPROFILE\.npmrc"`.
+
+4. **Check it works:**
+
+   ```powershell
+   npm view @coditas-ai/sunset-ui version --registry=https://npm.therixai.com/
+   ```
+
+   It prints a version number. A 401 means the token is wrong or expired.
+
+5. **Check the install the factory runs**, in the repo:
+
+   ```powershell
+   pnpm install --frozen-lockfile --ignore-scripts
+   ```
+
+   Then run the ticket again.
+
+Notes:
+
+- The token is a secret: keep it out of the repo, tickets and chat.
+- When the 30 days pass, the 401 comes back. Sign in again for a new token and
+  replace the line in `~/.npmrc`.
+- CI uses the read-only CI account, not your personal token (see the registry's
+  Getting Started page).
+- `react`, `react-dom` (^19) and `recharts` (^3.8) are peer dependencies of
+  `@coditas-ai/sunset-ui`; a project that uses it must have them installed.
+
 **Retry a step instead of starting over.** After each step (plan approved,
 builder, review, docs) the run keeps its work in your repo's `.git` folder.
 If a later step stops, the run page shows **Retry from here** on the
@@ -95,11 +169,26 @@ the trail, the value of every saved key and token is replaced by `***`, as are
 common key shapes (`sk-...`, `ghp_...`, `Bearer ...`).
 
 **Heartbeat (optional).** Set **Heartbeat URL** in Settings (or
-`FACTORY_HEARTBEAT_URL` in `.agent-factory.env`) and each run posts JSON there
-when it starts, at each step, every 30 seconds, when the PR opens, and when it
-ends: `{"run", "ticket", "repo", "step", "status", "time"}`, plus `pr` and
-`exit` when known. A **Heartbeat token** is sent as `Authorization: Bearer`.
-A failed post never stops the run.
+`FACTORY_HEARTBEAT_URL` in `.agent-factory.env`) and each run reports to a
+Factory Floor style server, in its message format (`type`, `stage`, `status`,
+`now`, `progress`):
+
+- **Start:** a `pipeline` message with the run's stages: `plan`, `code`,
+  `review`, `docs`, `tests`, `pr` (only the ones this run uses).
+- **During:** a `heartbeat` every 30 seconds, and a `stage_change` as each
+  stage starts, with `status: working`. While the plan waits for you,
+  `status: waiting_on_human`; when you answer, a `human_intervention` (the
+  count is sent as `human_interventions`).
+- **PR:** an `artifact` message with the pull request link.
+- **End:** `done` when a pull request opened. If the run was handed back to a
+  person or failed, `blocked` with the reason: it is not finished, so no `done`.
+
+A **Heartbeat token** is sent as `Authorization: Bearer`. A failed post never
+stops the run, and every post prints the server's answer in the run log, for
+example `factory: heartbeat stage_change code working -> 202`. A refusal shows as
+`-> 400 REJECTED: <the server's reasons>`, a wrong token as `-> 401 REJECTED`. A run
+that is killed (Stop in the console, a closed terminal) cannot report its end, so
+the server shows it as stalled after a few minutes of silence.
 
 **UI work with your design system (optional).** If your team has a UI kit
 (a component library with docs written for AI agents, in an `agents/` folder
@@ -529,6 +618,8 @@ the agent pushes the branch and opens the PR itself with `gh`, so it needs
 - **Upgrades:** the workflow fetches the factory's skill and scripts from
   `KIT_REF` (default `main`). Pin it to a tag or commit once your team
   depends on it.
+- **Private registries:** if the install step fails with a 401, see
+  [Private packages](#private-packages).
 - **Status:** a hackathon project, not yet proven in many live runs. Start
   with small bugs.
 
