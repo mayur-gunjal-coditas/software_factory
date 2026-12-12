@@ -633,6 +633,23 @@
   .g-filter .input-wrap { width: 220px; } .g-filter .input { border-radius: 999px; background: var(--chip); border-color: var(--frame-b); }
   .still .page, .still .rowfade, .still .stack, .still .hbar i, .still .link i, .still .gauge circle, .still .g-bar, .still .act-day i { animation: none !important; transition: none !important; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  /* ---------- pipeline as pottery: each stage is a small animated scene ---------- */
+  .node .orb.kiln { width: 76px; height: 76px; border-radius: 26px; padding: 0; border: 0; overflow: visible; background: #eaf2fd; box-shadow: none; }
+  [data-theme=dark] .node .orb.kiln { background: rgba(120,170,240,.12); }
+  .node .orb.kiln > svg { width: 100%; height: 100%; display: block; }
+  .node.active .orb.kiln { background: #e3eefc; box-shadow: 0 0 0 4px rgba(59,125,221,.2), 0 12px 28px -14px rgba(59,125,221,.9); }
+  .node.waiting .orb.kiln { background: #fff4d6; box-shadow: 0 0 0 4px rgba(246,185,59,.25); }
+  .node.failed .orb.kiln { background: #ffe9ec; box-shadow: 0 0 0 4px rgba(242,92,110,.16); }
+  .node.done .orb.kiln { background: #e7f6ee; }
+  [data-theme=dark] .node.active .orb.kiln { background: rgba(59,125,221,.22); }
+  [data-theme=dark] .node.waiting .orb.kiln { background: rgba(246,185,59,.18); }
+  [data-theme=dark] .node.failed .orb.kiln { background: rgba(242,92,110,.16); }
+  [data-theme=dark] .node.done .orb.kiln { background: rgba(52,195,143,.14); }
+  .node.active .orb.kiln::after, .node.waiting .orb.kiln::after { border-radius: 32px; }
+  .node.queued .orb.kiln > svg, .node.skipped .orb.kiln > svg { filter: grayscale(1); opacity: .45; }
+  .node .orb.kiln .ok { position: absolute; top: -5px; right: -5px; width: 22px; height: 22px; border-radius: 50%; background: #34c38f; color: #fff; display: grid; place-items: center; box-shadow: 0 0 0 3px var(--surface); }
+  .node .orb.kiln .ok svg { width: 12px; height: 12px; stroke-width: 3; }
+  .pipe.compact .node .orb.kiln { width: 58px; height: 58px; border-radius: 20px; }
 </style>
 </head>
 <body>
@@ -1057,6 +1074,79 @@ function displayStages(r, a) {
 }
 function segs(r, a) { const st = displayStages(r, a); return h('span', { class: 'segs', title: st.map((s) => s.name + ': ' + s.status).join(' · ') }, st.map((s) => h('i', { class: s.state }))); }
 
+// ---------- pottery scenes for the pipeline: clay in the kiln, on the wheel, inspected, tapped, decorated ----------
+const VASE = 'M40 80 C28 70 30 52 45 45 C46 38 42 30 42 24 C48 23 52 23 58 24 C58 30 54 38 55 45 C70 52 72 70 60 80 Z';
+const LUMP = 'M38 80 C33 78 32 68 37 63 C40 60 44 58 47 58 C49 57.5 51 57.5 53 58 C56 58 60 60 63 63 C68 68 67 78 62 80 Z';
+const POT = (band = 63) => `<ellipse cx="50" cy="82" rx="22" ry="3" fill="#132a4a" opacity=".12"/><path d="${VASE}" fill="#c96f45"/><path d="M33 ${band} Q50 ${band + 6} 68 ${band}" stroke="#3b7ddd" stroke-width="3" fill="none"/><ellipse cx="50" cy="24" rx="8" ry="2" fill="#a85a36"/>`;
+const LOOP = 'repeatCount="indefinite"';
+const FLAME = (x, c, d) => `<g transform="translate(${x} 84)"><path d="M-4 0 C-5 -6 0 -9 0 -14 C3 -9 5 -6 4 0 Z" fill="${c}"><animateTransform attributeName="transform" type="scale" values="1 1;1 1.25;1 .9;1 1" dur="${d}s" ${LOOP}/></path></g>`;
+const FLOWER = (x, y, c, at) => `<g transform="translate(${x} ${y})"><g><animateTransform attributeName="transform" type="scale" values="0;0;1.1;1;1" keyTimes="0;${at};${at + .12};${at + .19};1" dur="3s" ${LOOP}/>${[[0, -4], [4, -1], [2.5, 3.5], [-2.5, 3.5], [-4, -1]].map(([a, b]) => `<circle cx="${a}" cy="${b}" r="3.2" fill="${c}"/>`).join('')}<circle r="2.2" fill="#ffcf4d"/></g></g>`;
+const DOTS = (x, y, c) => `<g fill="${c}"><circle cx="${x - 1.5}" cy="${y}" r="1.6"/><circle cx="${x + 1.5}" cy="${y}" r="1.6"/><circle cx="${x}" cy="${y - 2.5}" r="1.6"/><circle cx="${x}" cy="${y + 2.5}" r="1.6"/></g><circle cx="${x}" cy="${y}" r="1" fill="#ffcf4d"/>`;
+const TABLET = `<path d="M34 86 L40 74 M66 86 L60 74" stroke="#9a6b48" stroke-width="3" stroke-linecap="round"/><rect x="28" y="28" width="44" height="50" rx="6" fill="#d0703f"/>${[40, 48, 56, 64].map((y, i) => `<rect x="35" y="${y}" width="${i === 3 ? 18 : 30}" height="3" rx="1.5" fill="#f3c9ad"/>`).join('')}`;
+const SCENE = {
+  // Planner: the clay goes into the kiln and the heat hardens it.
+  plan: { dur: 3, end: 2.9, svg: () => `<g opacity="0"><animate attributeName="opacity" values="0;0;.9;.9" keyTimes="0;.45;.6;1" dur="3s" ${LOOP}/>${[38, 50, 62].map((x) => `<path d="M${x} 22 q3 -4 0 -8 q-3 -4 0 -8" stroke="#ff9b45" stroke-width="2" fill="none" stroke-linecap="round"/>`).join('')}</g>
+    <path d="M18 84 V54 a32 30 0 0 1 64 0 V84" fill="#dbe9fb" stroke="#3b7ddd" stroke-width="3"/><path d="M36 84 V66 a14 13 0 0 1 28 0 V84 Z" fill="#132a4a"/>
+    <g opacity="0"><animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.4;.5;1" dur="3s" ${LOOP}/>${FLAME(44, '#ff9b45', .6)}${FLAME(56, '#ffb547', .7)}</g>
+    <g><animateTransform attributeName="transform" type="translate" values="-38 -46;-38 -46;0 0;0 0" keyTimes="0;.08;.38;1" dur="3s" ${LOOP}/><ellipse cx="50" cy="72" rx="9" ry="7"><animate attributeName="fill" values="#b98b66;#b98b66;#d0703f;#d0703f" keyTimes="0;.5;.85;1" dur="3s" ${LOOP}/></ellipse></g>
+    <path d="M10 84 H90" stroke="#3b7ddd" stroke-width="3" stroke-linecap="round"/>` },
+  // You approve, while it waits for you: the fired plan sits on its stand, and a bubble asks for your answer.
+  gateWait: { dur: 2, end: 0, svg: () => `<g><animateTransform attributeName="transform" type="translate" values="0 0;0 -3;0 0" dur="2s" ${LOOP}/>${TABLET}</g>
+    <path d="M60 8 h26 a8 8 0 0 1 0 16 h-14 l-6 6 v-6 h-6 a8 8 0 0 1 0 -16z" fill="#fff" stroke="#f6b93b" stroke-width="1.5"/>
+    ${[66, 73, 80].map((x, i) => `<circle cx="${x}" cy="16" r="2.3" fill="#d9951a"><animate attributeName="cy" values="16;12;16;16" keyTimes="0;.15;.3;1" begin="${i * .2}s" dur="1.2s" ${LOOP}/></circle>`).join('')}` },
+  gateDone: { dur: 0, end: 0, svg: () => `${TABLET}<g transform="rotate(-12 62 62)"><circle cx="62" cy="62" r="13" fill="#e3f6ec" stroke="#34c38f" stroke-width="2.5"/><path d="M55.5 62 l4.5 4.5 l8.5 -9" stroke="#2c8a58" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>` },
+  gateIdle: { dur: 0, end: 0, svg: () => TABLET },
+  // Builder: the wheel spins and the clay is thrown into a refined pot.
+  code: { dur: 3.2, end: 3.1, svg: (u) => {
+    const morph = `<animate attributeName="d" values="${LUMP};${LUMP};${VASE};${VASE}" keyTimes="0;.15;.8;1" dur="3.2s" ${LOOP}/>`;
+    return `<defs><clipPath id="k${u}"><path d="${LUMP}">${morph}</path></clipPath></defs><rect x="46" y="86" width="8" height="10" rx="2" fill="#9cb8dd"/>
+    <ellipse cx="50" cy="84" rx="32" ry="6" fill="#cfe0f5" stroke="#3b7ddd" stroke-width="1.5"/><ellipse cx="50" cy="84" rx="26" ry="4" fill="none" stroke="#3b7ddd" stroke-width="1.2" stroke-dasharray="6 9"><animate attributeName="stroke-dashoffset" values="0;-30" dur=".5s" ${LOOP}/></ellipse>
+    <path fill="#b98b66" d="${LUMP}">${morph}</path><g clip-path="url(#k${u})"><rect y="18" width="4" height="66" fill="#fff" opacity=".35"><animate attributeName="x" values="28;70" dur=".45s" ${LOOP}/></rect><path d="M20 66 Q50 71 80 66 M20 56 Q50 61 80 56" stroke="#9a6b48" stroke-width="1" fill="none" opacity=".6"/></g>`;
+  } },
+  // Reviewers: the potter inspects the finished piece through a lens.
+  review: { dur: 3, end: 2.95, svg: () => `${POT()}<path d="M34 56 Q50 61 67 56" stroke="#9cc3f2" stroke-width="1.5" fill="none"/>
+    <g transform="translate(34 50)"><g><animateMotion path="M0 0 C8 -20 28 -22 34 -2 C30 18 8 20 0 0" dur="3s" ${LOOP}/><circle r="9" fill="#fff" fill-opacity=".35" stroke="#132a4a" stroke-width="2.5"/><path d="M6.5 6.5 L14 14" stroke="#132a4a" stroke-width="4" stroke-linecap="round"/><circle cx="-3" cy="-3" r="2" fill="#fff" opacity=".8"/></g></g>
+    <g opacity="0"><animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.78;.88;1" dur="3s" ${LOOP}/><circle cx="80" cy="20" r="9" fill="#34c38f"/><path d="M75.5 20 l3 3 l6 -6" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>` },
+  // Tests: a small testing hammer taps the pot; it rings true.
+  tests: { dur: 1.4, end: .84, svg: () => `<g transform="translate(-10 0)">${POT()}</g>
+    <g opacity="0" stroke="#3b7ddd" stroke-width="2" stroke-linecap="round"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;.5;.56;.75;1" dur="1.4s" ${LOOP}/><path d="M47 38 l-3 -6 M42 44 l-7 -3 M53 36 l1 -7"/></g>
+    <g><animateTransform attributeName="transform" type="rotate" values="34 78 24;34 78 24;0 78 24;34 78 24" keyTimes="0;.45;.55;1" dur="1.4s" ${LOOP}/><path d="M78 24 L60 46" stroke="#8a5a3c" stroke-width="3.2" stroke-linecap="round"/><g transform="translate(58 48) rotate(39)"><rect x="-8" y="-4" width="16" height="8" rx="2" fill="#5f6f8a"/></g></g>
+    <g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;.55;.6;.92;1" dur="1.4s" ${LOOP}/><rect x="64" y="72" width="28" height="14" rx="7" fill="#d6f2e2"/><text x="78" y="82" text-anchor="middle" font-size="9" font-weight="600" fill="#2c8a58">pass</text></g>` },
+  // Pull request: the finished pot, decorated with flowers.
+  pr: { dur: 3, end: 2.9, svg: () => `<g fill="none" stroke="#4caf6e" stroke-width="2" stroke-linecap="round" stroke-dasharray="30" stroke-dashoffset="30"><animate attributeName="stroke-dashoffset" values="30;0;0" keyTimes="0;.35;1" dur="3s" ${LOOP}/><path d="M49 25 Q44 15 36 9 M50 25 Q51 13 50 4 M51 25 Q57 16 64 10"/></g>
+    ${FLOWER(36, 9, '#ff8fb1', .33)}${FLOWER(50, 4, '#fff', .38)}${FLOWER(64, 10, '#a9c9f3', .43)}${POT(69)}
+    <g opacity="0"><animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.6;.72;1" dur="3s" ${LOOP}/>${DOTS(41.5, 58, '#fff')}${DOTS(50.5, 60, '#ffdbe8')}${DOTS(59.5, 58, '#fff')}</g>
+    <path d="M80 36 l1.5 3.5 l3.5 1.5 l-3.5 1.5 l-1.5 3.5 l-1.5 -3.5 l-3.5 -1.5 l3.5 -1.5z" fill="#ffcf4d"><animate attributeName="opacity" values="0;0;1;0" keyTimes="0;.6;.75;1" dur="1.5s" ${LOOP}/></path>` },
+  // Failed, at any stage: the pot wobbles, cracks, and a shard falls away. Plays once, then stays cracked.
+  crack: { dur: 3, end: 3, svg: () => `<g><animateTransform attributeName="transform" type="rotate" values="0 50 80;-4 50 80;4 50 80;-2 50 80;0 50 80;0 50 80" keyTimes="0;.06;.12;.18;.24;1" dur="3s" fill="freeze"/>
+    <ellipse cx="50" cy="82" rx="22" ry="3" fill="#132a4a" opacity=".12"/><path d="${VASE}" fill="#b9775a"/><path d="M33 63 Q50 69 68 63" stroke="#8aa4c8" stroke-width="3" fill="none"/><ellipse cx="50" cy="24" rx="8" ry="2" fill="#94563a"/>
+    <path d="M48 24 L52 34 L46 42 L54 52 L47 61 L53 72" stroke="#4a2418" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-dasharray="70" stroke-dashoffset="70"><animate attributeName="stroke-dashoffset" values="70;70;0;0" keyTimes="0;.22;.45;1" dur="3s" fill="freeze"/></path></g>
+    <path d="M58 24 L57 31 L61 29 Z" fill="#c96f45"><animateTransform attributeName="transform" type="translate" values="0 0;0 0;8 52;8 52" keyTimes="0;.45;.75;1" dur="3s" fill="freeze"/><animate attributeName="opacity" values="1;1;1;.7" keyTimes="0;.45;.75;1" dur="3s" fill="freeze"/></path>
+    <g opacity="0"><animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.75;.85;1" dur="3s" fill="freeze"/><circle cx="80" cy="20" r="9" fill="#f25c6e"/><path d="M76.5 16.5 l7 7 M83.5 16.5 l-7 7" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></g>` },
+};
+const SCENE_FOR = { setup: 'plan', docs: 'pr', finish: 'pr' };
+const sceneClock = {}; // when each run's stage first showed this state, so a poll redraw continues the animation instead of restarting it
+let sceneN = 0;
+function kilnArt(r, s) {
+  const key = SCENE_FOR[s.key] || s.key, st = s.state;
+  if (!SCENE[key] && key !== 'gate') return null;
+  const sc = st === 'failed' ? SCENE.crack
+    : key === 'gate' ? SCENE[st === 'waiting' || st === 'active' ? 'gateWait' : st === 'done' ? 'gateDone' : 'gateIdle'] : SCENE[key];
+  const play = (st === 'active' || st === 'waiting' || st === 'failed') && sc.dur && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const box = document.createElement('div');
+  box.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true">${sc.svg(++sceneN)}</svg>`;
+  const svg = box.firstChild;
+  const t0 = sceneClock[r.id + '/' + s.key + '/' + st] ??= performance.now();
+  if (play) svg.setCurrentTime((performance.now() - t0) / 1000);
+  else { svg.pauseAnimations(); svg.setCurrentTime(st === 'done' || st === 'failed' ? sc.end : 0); }
+  return svg;
+}
+
+function orbOf(r, s) {
+  const art = kilnArt(r, s);
+  if (!art) return h('div', { class: 'orb' }, ic(s.state === 'done' ? 'check' : s.state === 'failed' ? 'x' : ICON_FOR[s.key]));
+  return h('div', { class: 'orb kiln' }, art, s.state === 'done' ? h('span', { class: 'ok' }, ic('check')) : null);
+}
 function pipeline(r, a, compact, onPick) {
   const st = displayStages(r, a);
   const wrap = h('div', { class: 'pipe' + (compact ? ' compact' : '') });
@@ -1064,7 +1154,7 @@ function pipeline(r, a, compact, onPick) {
     const sel = !compact && ui.sel[r.id] === s.key;
     wrap.append(h('div', { class: `node ${s.state}${sel ? ' sel' : ''}`, tabindex: 0, role: 'button', 'aria-label': s.name + ': ' + s.status, 'aria-pressed': compact ? null : String(sel),
       onclick: () => onPick(s), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(s); } } },
-      h('div', { class: 'orb' }, ic(s.state === 'done' ? 'check' : s.state === 'failed' ? 'x' : ICON_FOR[s.key])),
+      orbOf(r, s),
       h('div', {}, h('div', { class: 'nm' }, s.name), h('div', { class: 'st' }, s.status)),
       s.state === 'active' ? h('div', { class: 'bar ind' }, h('i')) : null,
       !compact && s.foot ? h('div', { class: 'meta' }, s.foot) : null));
