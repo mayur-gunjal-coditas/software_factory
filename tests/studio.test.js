@@ -69,7 +69,7 @@ function startConsole(cwd, env) {
 
   console.log('local/studio.js');
   await test('page, and the repo it started in is a project', async () => {
-    assert.match(await (await fetch(`http://127.0.0.1:${port}/`)).text(), /Software Factory/);
+    assert.match(await (await fetch(`http://127.0.0.1:${port}/`)).text(), /<title>Kiln<\/title>/);
     const s = await get('/api/state');
     assert.strictEqual(s.projects.length, 1);
     assert.strictEqual(s.projects[0].host, 'github');
